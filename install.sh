@@ -13,7 +13,7 @@ Install skills from mistakenot/skills using \`auto skill\`.
 
 Options:
   --module <name>    Install only skills from a specific module.
-                     Available modules: planning-workflow, ideation, maintenance, consult-the-council, handoff, exploration, rich-docs, reflection, assurance, research, domain-modelling, grill-me, eval-engineer, discovery
+                     Available modules: planning-workflow, ideation, maintenance, consult-the-council, handoff, exploration, rich-docs, reflection, assurance, research, domain-modelling, grill-me, eval-engineer, discovery, project-setup
   --target <styles>  Comma-separated output targets (default: claude,agents).
   -h, --help         Show this help message.
 
@@ -112,9 +112,12 @@ else
     discovery)
       SKILLS="extract-demand-from-customer-conversation"
       ;;
+    project-setup)
+      SKILLS="project-setup"
+      ;;
     *)
       echo "Unknown module: $MODULE" >&2
-      echo "Available modules: planning-workflow, ideation, maintenance, consult-the-council, handoff, exploration, rich-docs, reflection, assurance, research, domain-modelling, grill-me, eval-engineer, discovery" >&2
+      echo "Available modules: planning-workflow, ideation, maintenance, consult-the-council, handoff, exploration, rich-docs, reflection, assurance, research, domain-modelling, grill-me, eval-engineer, discovery, project-setup" >&2
       exit 1
       ;;
   esac

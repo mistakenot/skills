@@ -91,6 +91,12 @@
       "source": "./plugins/discovery",
       "description": "Customer discovery: mine real customer conversations for demand signals, jobs-to-be-done, and unmet needs.",
       "category": "productivity"
+    },
+    {
+      "name": "project-setup",
+      "source": "./plugins/project-setup",
+      "description": "Set up a new repo from high-level reference templates composed of reusable patterns, via an approved SETUP.md.",
+      "category": "development"
     }
   ]
 }
