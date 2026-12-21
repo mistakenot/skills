@@ -1011,4 +1011,11 @@ if __name__ == "__main__":
         keywords=["discovery", "customer-research", "jobs-to-be-done", "demand", "product"],
     )
 
-    compile([planning, ideation, maintenance, council, handoff, exploration, rich_docs, reflection, assurance, research, domain_modelling, grill, eval_engineer, discovery])
+    project_setup = module("project-setup",
+        skill("project-setup", refs=[ref("templates.md"), ref("patterns.md")]),
+        description="Set up a new repo from high-level reference templates composed of reusable patterns, via an approved SETUP.md.",
+        category="development",
+        keywords=["setup", "bootstrap", "scaffold", "templates", "architecture"],
+    )
+
+    compile([planning, ideation, maintenance, council, handoff, exploration, rich_docs, reflection, assurance, research, domain_modelling, grill, eval_engineer, discovery, project_setup])
