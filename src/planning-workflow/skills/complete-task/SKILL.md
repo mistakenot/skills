@@ -1,6 +1,6 @@
 ---
 name: complete-task
-description: "Finalizes a feature branch and merges it to main. Addresses remaining PR feedback, runs tests, writes task feedback (feedback.md, or a PR comment when there is no task folder), merges the PR, exits the worktree, and verifies the merge. Use when 'complete task', 'finalize and merge', 'ship this task', or when the feature branch is ready to ship."
+description: "Finalizes a feature branch: clears PR feedback, runs tests, records task feedback, merges the PR and removes the worktree. Use when 'complete task', 'finalize and merge', 'ship this task'."
 ---
 
 # Complete Task

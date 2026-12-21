@@ -27,5 +27,7 @@ git push
 When there is no task folder, post the feedback as a PR comment instead of committing it. Scrub private data and PII first (see Step 4 of the skill):
 
 ```bash
-gh pr comment <pr> --body-file feedback.md   # write the file outside the repo, e.g. a temp dir
+f=$(mktemp)   # outside the repo, so the feedback is never committed
+# write the scrubbed feedback to "$f"
+gh pr comment <pr> --body-file "$f"
 ```
