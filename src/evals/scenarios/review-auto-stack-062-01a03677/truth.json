@@ -1,0 +1,101 @@
+{
+ "session": "01a03677-9c6e-7b20-8be2-b1f719c43163",
+ "started": "2026-08-25T01:10:03.649Z",
+ "task": "062-auto-mail-walking-skeleton",
+ "repo_sha": "33217de8a901d547bd1d33549d4b7154c0c2936d",
+ "task_dir_at_sha": false,
+ "docs": {
+  "context.md": 12906,
+  "plan.html": 103979
+ },
+ "partial": [],
+ "threads": [
+  {
+   "id": "19c43163-01",
+   "file": "plan.html",
+   "title": "Binding freshness conflicts with the stat-only hook path",
+   "priority": "p1",
+   "review": "D-062-2 says every hook fire refreshes `last_seen` on the matching binding row, and AC-9 treats stale versus live bindings as observable through the `bound` count. But AC-10, the end-state flow, and Phase 3 require the hook mail check to perform zero store opens and even leave `~/.auto/mail/alpha-store.db` nonexistent on a host that never ran `auto mail init`. A hook cannot update a SQLite `bindings.last_seen` row without opening or creating the store. The current hook code also only captures context and then emits hints (`auto-cli/cmd/auto/hookscmd.go:94-124`); there is no existing binding-refresh sink. Resolve this before execution: either defer `last_seen`/staleness to T3 and define T1 `bound` as current binding rows, or add an explicit refresh mechanism and acceptance coverage that still satisfies G8.",
+   "anchor": "D-062-2",
+   "anchor_found": true,
+   "disposition": "resolved"
+  },
+  {
+   "id": "19c43163-02",
+   "file": "plan.html",
+   "title": "Present pending-flag behavior contradicts AC-10",
+   "priority": "p1",
+   "review": "D-062-3 says an absent flag returns immediately, but \"only a present flag causes a store open\"; its consequences also say a false positive costs one store open and emits nothing. Later sections require the opposite: the Approach says \"The nudge never opens the store\", the end-state flow says the hook stats the flag with no DB open, AC-10 requires zero store opens on either path, and Phase 3 tests `HasPending` for zero opens on both paths while emitting a nudge when the flag exists. These are mutually exclusive contracts. Pick whether a present flag is authoritative enough to emit the fixed nudge, or whether the hook confirms through the store, then align D-062-3, AC-10, and Phase 3.",
+   "anchor": "D-062-3",
+   "anchor_found": true,
+   "disposition": "resolved"
+  },
+  {
+   "id": "19c43163-03",
+   "file": "plan.html",
+   "title": "`rootcmd` is a second exported package",
+   "priority": "p2",
+   "review": "D-062-8 says the public surface is exactly one package, `auto-mail/mail`, and that everything else stays under `internal/`. The file-change tree also adds `auto-mail/rootcmd/rootcmd.go`, and `auto-cli/cmd/auto/main.go` must import that package to mount `auto mail`, matching every existing tool's pattern. Clarify that the invariant is \"one exported domain/client API plus the required `rootcmd` mounting facade\"; otherwise an implementer could either hide `rootcmd` under `internal/` and break mounting, or write a seam guard that incorrectly treats the facade as a violation.",
+   "anchor": "D-062-8",
+   "anchor_found": true,
+   "disposition": "resolved"
+  },
+  {
+   "id": "19c43163-04",
+   "file": "plan.html",
+   "title": "Default `from` address is not derivable today",
+   "priority": "p1",
+   "review": "C1 omits `--from`, but the expected list payload includes `\"from\": \"auto-stack/reviewer\"`. The assumptions and Phase 2 say the fallback is derived from `<project>/<agent>` or `<projectId>/agent` via the registry. Checked `auto-shared/config/projects.go:20-31`: `ProjectRef` stores ID, Path, Remote, Name, Tools, and RegisteredAt, but no agent name. A normal `auto mail send` CLI process also does not receive the hook payload's `agent` or `session_id`, and T2 explicitly defers self-identification. Define the T1 source of `from` before implementation: require `--from` in C1/harness, use a documented env var, use a literal fallback such as `<project>/agent`, or add a subscribe-before-send identity path, then cover that exact behavior in AC-2.",
+   "anchor": "AC-2",
+   "anchor_found": true,
+   "disposition": "resolved"
+  },
+  {
+   "id": "19c43163-05",
+   "file": "plan.html",
+   "title": "Cursor flag spelling is inconsistent",
+   "priority": "p2",
+   "review": "AC-4 says the opt-out cursor case is created with `--from now`, but the command surface, file-change tree, and Phase 4 all use `--from-now`. Cobra will only accept `--from now` if a separate `--from` flag is implemented, which the plan does not list. Pick one spelling and make the acceptance criterion, CLI examples, and tests agree; if the intended surface is the flat boolean flag, AC-4 should name `--from-now`.",
+   "anchor": "AC-4",
+   "anchor_found": true,
+   "disposition": "resolved"
+  },
+  {
+   "id": "19c43163-06",
+   "file": "plan.html",
+   "title": "Duplicate delivery-row test contradicts the delivery key",
+   "priority": "p2",
+   "review": "AC-7 says duplicate delivery handling is simulated by injecting a duplicate delivery row, but AC-4 and the schema require `deliveries` to be keyed by `(subscription_id, mail_id)`. A duplicate row for the same delivery should be rejected by the schema; a row for another subscription is broadcast fan-out, not a duplicate delivery. If the goal is to prove at-least-once/idempotent handling, simulate duplicate list output at the client/CLI boundary or use two distinct subscriptions deliberately. Do not require a persistent row shape the schema is supposed to forbid.",
+   "anchor": "AC-7",
+   "anchor_found": true,
+   "disposition": "resolved"
+  },
+  {
+   "id": "19c43163-07",
+   "file": "plan.html",
+   "title": "`alpha.mail.read` is omitted from the alpha event list",
+   "priority": "p2",
+   "review": "The Solution and Phase 2 define four event types, including `alpha.mail.read`, and the end-state schema says `read_at` is written in T1 so T3 has escalation history. AC-11's event-type list names only `alpha.mail.subscribed`, `alpha.mail.sent`, and `alpha.mail.acked`. If that list is treated as exhaustive, a correct read event will fail the acceptance test; if it is illustrative, the criterion is ambiguous. Include `alpha.mail.read` explicitly or state that the listed event types are examples.",
+   "anchor": "AC-11",
+   "anchor_found": true,
+   "disposition": "resolved"
+  },
+  {
+   "id": "19c43163-08",
+   "file": "plan.html",
+   "title": "SQLite import guard fails against existing modules",
+   "priority": "p1",
+   "review": "AC-12 says a repo-wide guard should fail on any `modernc.org/sqlite` import outside `auto-mail/internal/mail`; Phase 5 says outside `auto-mail/internal/store`. Both versions fail against the current repo before this task starts: `auto-watch/internal/store/store.go:15`, `auto-search/internal/indexdb/schema.go:9`, and `auto-search/internal/cochange/load.go:23` already import `modernc.org/sqlite`, and `auto-watch`/`auto-search` have direct v1.53.0 requirements in their `go.mod` files. The seam guard should target direct mail-store access instead: `alpha-store.db`, `~/.auto/mail`, `sqlite3` invocations against that path, and `auto-mail/internal/store` imports from outside the allowed mail packages. Also align the allowed path with the Solution, which uses `auto-mail/internal/store`, not `auto-mail/internal/mail`.",
+   "anchor": "AC-12",
+   "anchor_found": true,
+   "disposition": "resolved"
+  }
+ ],
+ "id": "062@01a03677",
+ "anchored": 1.0,
+ "est_tokens": 29221,
+ "source": {
+  "repo": "mistakenot/auto-stack",
+  "doc_root": "repo/docs/tasks/062-auto-mail-walking-skeleton"
+ }
+}

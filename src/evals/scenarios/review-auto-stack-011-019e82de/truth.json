@@ -1,0 +1,93 @@
+{
+ "session": "019e82de-a0e9-7a53-8642-6c85a36333d1",
+ "started": "2026-06-01T11:08:08.814Z",
+ "task": "011-autosearch-co-change-compact-output",
+ "repo_sha": "177de9c10496f3d907795728536f92f113edd730",
+ "task_dir_at_sha": false,
+ "docs": {
+  "requirements.md": 15549,
+  "context.md": 10722,
+  "plan.md": 23428,
+  "solution.md": 14230
+ },
+ "partial": [],
+ "threads": [
+  {
+   "id": "a36333d1-01",
+   "file": "solution.md",
+   "title": "renderRow parameter conflicts with treeDistance contract",
+   "priority": "p2",
+   "review": "AC-3's distance is between the row path's directory and the seed path's directory. The proposed `treeDistance(a, b)` drops basenames from both arguments, but `renderRow` takes `seedDir`; passing `seedDir` to a function that drops a basename will misclassify same-directory rows (for example, seed `src/hot.go`, row `src/other.go`, and `seedDir == \"src\"` treats the seed directory as a basename and yields `d1` instead of `d0`). Make the renderer pass the full seed path to `treeDistance`, or change the helper contract to accept directories explicitly.",
+   "anchor": "Score normalization (AC-4) is computed once over the slice as `raw / rawTop` then formatted via `strconv.FormatFloat(x, 'f', 2, 64)` (always 2 fractional digits, top row reads `1.00`). Subject truncation: hard cap at 60 chars, trailing ellipsis `\u2026` (single rune) on overflow; SHA = first 7 chars of the most-recent sample commit (already populated by `FillCandidateDetails`).",
+   "anchor_found": true,
+   "disposition": "resolved"
+  },
+  {
+   "id": "a36333d1-02",
+   "file": "solution.md",
+   "title": "Budget helper still uses byte length in solution",
+   "priority": "p2",
+   "review": "AC-8 and plan Step 2.3 require `utf8.RuneCountInString` because renderer output deliberately includes `\u2192`, `\u00d7`, `\u2014`, and `\u2026`. This solution step and the `render.go` outline below still specify `(len(s)+3)/4`; `len` counts UTF-8 bytes, not runes, so budget tests would use a different contract and can over-trim rows containing the permitted glyphs. Update the solution and outline to the rune-count formula.",
+   "anchor": "- The \"prospective disclosure\" included in the budget check uses the same composition so the final string is provably under budget.",
+   "anchor_found": true,
+   "disposition": "resolved"
+  },
+  {
+   "id": "a36333d1-03",
+   "file": "plan.md",
+   "title": "Manual go run command targets the wrong package",
+   "priority": "p2",
+   "review": "The `auto-search` module root has no non-test Go files; the binary entrypoint is `auto-search/cmd/autosearch/main.go`. The manual command here and Step 4.6 use `go run .`, which will not run the CLI from `auto-search/`. Use `go run ./cmd/autosearch ...` (or the built `autosearch` binary) for the manual verification commands.",
+   "anchor": "- [ ] Manual: `cd auto-search && go run . co-change internal/cli/root.go` \u2014 eyeball default text output (header + ranked rows, no JSON, no `--limit` advertised)",
+   "anchor_found": true,
+   "disposition": "resolved"
+  },
+  {
+   "id": "a36333d1-04",
+   "file": "plan.md",
+   "title": "Unknown-file text path adds an extra header line",
+   "priority": "p1",
+   "review": "AC-11 says when `metadata.total_commits == 0`, text output has line 1 = seed path and line 2 = the literal `no history for this file`; it explicitly omits commit count and date because there are no commits to count. This step says `header + \"\\nno history for this file\\n\"`, but Step 2.4 defines `renderHeader` as a two-line header containing `<TotalCommits> commits...`, so a literal implementation would produce three lines (`0 commits...` plus no-history) and violate AC-11. Split the unknown-file case before calling the normal two-line header, or define a metadata-only header variant for `total_commits == 0`.",
+   "anchor": "- [ ] Step 2.5: Implement `Render` orchestration: handle the metadata-only branches first (AC-11) \u2014 emit `header + \"\\nno history for this file\\n\"` when `m.TotalCommits == 0`, or `header + \"\\ninsufficient history\\n\"` when `m.Warning == \"insufficient history\"`. Otherwise compute normalization (`norm[i] = rf.Score / rf.RelatedFiles[0].Score`), pre-render every row tagged with `(d int, score float64)`, then run AC-6 truncation: if `opts.All` skip; else iteratively drop the next victim by sort key `(d ascending, score ascending)` while `approxTokens(header + emitted_rows + composeDisclosure(hidden)) > effectiveBudget` (where `effectiveBudget = opts.Budget; if effectiveBudget <= 0 { effectiveBudget = defaultBudget }`). Compose disclosure per AC-7. Verify: `cd auto-search && go build ./internal/cochange/...` passes.",
+   "anchor_found": true,
+   "disposition": "resolved"
+  },
+  {
+   "id": "a36333d1-05",
+   "file": "plan.md",
+   "title": "Scenario fixture helper cannot be wired as described",
+   "priority": "p1",
+   "review": "I checked `auto-search/internal/cochange/fixturegen/main.go`: it is `package main`, so `render_e2e_test.go` cannot import an exported `LoadScenario` from it (\"program, not an importable package\"). The existing structs are named `CommitFixture`, `CommitFileFixture`, `GitRepositoryFixture`, and `GitRefFixture`, not `CommitRow` / `CommitFileRow` / `GitRepoRow`, and `etlscan.DiscoverDatasets` looks for `<inputRoot>/<dataset>/*.parquet` while this step says to write `t.TempDir()/git/<dataset>/<dataset>.parquet`. Step 5.2 also names nonexistent `etlscan.ReadCommits` / `ReadCommitFiles` functions; the current readers are `ReadCommitsSlim` and `ReadCommitFilesSlim`. As written, Phase 5 will either fail to compile or produce a temp root that `cochange.Run(... InputRoot: rootDir)` cannot discover. Move reusable scenario-writing code into an importable package/test helper and write the same dataset layout as the checked-in snapshot fixture.",
+   "anchor": "- [ ] Step 5.2: Define the scenario JSON schema (concretely, in a doc comment at the top of the new helper): flat object with `repo_id`, `origin_remote`, and arrays of `commits` (`{sha, author_name, author_email, author_date_iso, subject, files: [{path, change_type, old_path?}]}`), `refs` (`{ref_name, ref_type, commit_sha, is_default}`). The helper expands `files` into `commit_files` rows and computes derived fields (`commit.files_changed = len(files)`, `commit_files.commit_id = <repoID>-<sha>`, dates \u2192 unix ms, etc.). Verify by writing a tiny inline test that round-trips a 2-commit scenario and reads back via `etlscan.ReadCommits`/`ReadCommitFiles` to confirm row counts match.",
+   "anchor_found": true,
+   "disposition": "resolved"
+  },
+  {
+   "id": "a36333d1-06",
+   "file": "plan.md",
+   "title": "Scenario distance labels do not match AC-3",
+   "priority": "p2",
+   "review": "AC-3 defines distance between directories. For seed `src/hot.go`, a row under `src/other/*` has row dir `src/other` and seed dir `src`, so the distance is one up and zero down = `d1`, not `d2`; a row under `pkg/util/*` is `d3`, not `d4`. If tests assert the d-values stated here, they will fail against the planned `treeDistance` implementation. Adjust the fixture paths to produce the intended distances or update the expected labels.",
+   "anchor": "- [ ] Step 5.3: Author `auto-search/internal/cochange/testdata/scenarios/hot_file.json` \u2014 one seed file (`src/hot.go`) co-changing with 30+ other files. Mix: 20 same-dir test/sibling files (will be d0), 8 cross-dir under `src/other/*` (d2), 4 deep under `pkg/util/*` (d4). Vary `co_commits` per pair from 3 to 15. Include 3-5 \"noise\" commits with `files_changed >= 20` so continuous weighting matters. Verify: `cd auto-search && go test ./internal/cochange/ -run TestScenario_LoadAndRender_hot_file` passes (test added in Step 5.5).",
+   "anchor_found": true,
+   "disposition": "resolved"
+  },
+  {
+   "id": "a36333d1-07",
+   "file": "plan.md",
+   "title": "AC-15 requires a CLI hot-file scenario test",
+   "priority": "p2",
+   "review": "AC-15 says the CLI runs against `hot_file.json` with default flags, with `--all`, and with `--json` for the text-vs-JSON size comparison. The plan puts the hot-file checks in `internal/cochange/render_e2e_test.go` after `cochange.Run -> Render`, then marks the CLI-level scenario test optional. That misses the default `--budget` flag value and CLI dispatch path AC-15 is explicitly trying to bound. Make at least the AC-15 hot-file budget / `--all` / `--json` checks exercise `runCLI` or the compiled command against the scenario tempdir.",
+   "anchor": "- [ ] Step 5.7: Optional CLI-level e2e \u2014 extend one cochange_integration_test case to point `--input` at a scenario tempdir (proves the full binary path works against the synthetic fixture, not just the in-process engine). Verify: passes.",
+   "anchor_found": true,
+   "disposition": "resolved"
+  }
+ ],
+ "id": "011@019e82de",
+ "anchored": 1.0,
+ "est_tokens": 15982,
+ "source": {
+  "repo": "mistakenot/auto-stack",
+  "doc_root": "repo/docs/tasks/011-autosearch-co-change-compact-output"
+ }
+}

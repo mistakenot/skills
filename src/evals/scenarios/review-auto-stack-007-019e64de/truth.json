@@ -1,0 +1,51 @@
+{
+ "session": "019e64de-e8e3-7de0-a96a-c390119b2d1c",
+ "started": "2026-05-26T15:19:50.762Z",
+ "task": "007-autograph-doc-links",
+ "repo_sha": "4d8c72eb35a9b60966afc64d22ee0af831e8ace2",
+ "task_dir_at_sha": false,
+ "docs": {
+  "requirements.md": 3719,
+  "solution.md": 6730
+ },
+ "partial": [],
+ "threads": [
+  {
+   "id": "119b2d1c-01",
+   "file": "solution.md",
+   "title": "Required planning docs are missing",
+   "priority": "p1",
+   "review": "The review workflow requires `requirements.md`, `solution.md`, `context.md`, and `plan.md`, but `docs/tasks/007-autograph-doc-links/` currently contains only `requirements.md` and `solution.md`. Without `context.md` there is no codebase-grounded map of the current signatures and patterns, and without `plan.md` there is no executable phase order or verification command list. Add those docs before implementation.",
+   "anchor": "# Solution: Task 007",
+   "anchor_found": true,
+   "disposition": "rejected"
+  },
+  {
+   "id": "119b2d1c-02",
+   "file": "solution.md",
+   "title": "Default doc scanning can fail on non-git projects",
+   "priority": "p1",
+   "review": "Current `codegraph.Build` uses filesystem discovery and can graph any directory with `go.mod` or `tsconfig.json`. The proposed default path calls autodoc `linkscan.ScanFiles`, whose implementation shells out to `git -C <root> ls-files` and returns an error when the target is not a Git worktree (`auto-doc/internal/linkscan/linkscan.go`). Because docs are enabled by default, `autograph code graph/context <dir>` would start failing before producing current output for non-git projects, violating AC-6 and the existing behavior. The plan needs an explicit no-op/fallback for this error class, or a scanner wrapper that preserves autograph's filesystem support.",
+   "anchor": "- `Enrich(g *graph.Graph, links []Link)` \u2014 adds `NodeDoc` nodes and `EdgeDocLink` edges to an existing graph. Deduplicates: multiple tags from the same code file to the same doc produce one edge.",
+   "anchor_found": true,
+   "disposition": "resolved"
+  },
+  {
+   "id": "119b2d1c-03",
+   "file": "solution.md",
+   "title": "`doc_link` edges will be selected as import dependencies",
+   "priority": "p1",
+   "review": "I checked `auto-graph/internal/contextpack/builder.go`: `buildAdjacencyMaps` indexes every graph edge, and `collectCandidates`' direct dependency/dependent loops iterate `fwd`/`rev` without checking `EdgeKind`; `isRuntimeImport` returns true when import attrs are absent. If `EdgeDocLink` edges are added to the same graph, a seed's linked doc will be added first as role `\"dependency\"` at priority 10, so the proposed priority 15 `role: \"doc\"` branch will not win. The solution needs to require filtering existing import-neighborhood logic to `graph.EdgeImport` or using separate adjacency maps before adding doc-specific candidates.",
+   "anchor": "5. **Extend context pack candidate collection** \u2014 add a new step in `collectCandidates` that iterates `EdgeDocLink` edges in the graph. Doc files linked to seed files become candidates at Priority 15 with `role: \"doc\"`. Doc files linked to non-seed included files become candidates at Priority 35 with `role: \"doc\"`. The builder reads doc file content and includes it in the pack like any other file.",
+   "anchor_found": true,
+   "disposition": "resolved"
+  }
+ ],
+ "id": "007@019e64de",
+ "anchored": 1.0,
+ "est_tokens": 2612,
+ "source": {
+  "repo": "mistakenot/auto-stack",
+  "doc_root": "repo/docs/tasks/007-autograph-doc-links"
+ }
+}

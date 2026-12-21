@@ -1,0 +1,51 @@
+{
+ "session": "019f0db2-0d15-7f02-8082-0f67ed34c4fe",
+ "started": "2026-06-28T10:06:40.416Z",
+ "task": "049-reflect-audit-lineage-lint",
+ "repo_sha": "880a6b88f82ef60245aa915b3fd2aece59d7bb69",
+ "task_dir_at_sha": false,
+ "docs": {
+  "context.md": 8797,
+  "plan.html": 38986
+ },
+ "partial": [],
+ "threads": [
+  {
+   "id": "ed34c4fe-01",
+   "file": "plan.html",
+   "title": "Backward-compat fold test is assigned to the wrong package",
+   "priority": "p2",
+   "review": "AC-7 and Phase 5 put the fold-identically assertion in `internal/events/model_test.go`, but that file is currently `package events` and `internal/rules/projection.go` imports `internal/events` (`auto-reflect/internal/events/model_test.go:1`, `auto-reflect/internal/rules/projection.go:8`). A same-package events test cannot import `rules` to fold a Playbook without an import cycle. The existing golden fold lives in `internal/rules/projection_test.go`, so the plan should either move the backward-compat fold assertion there or explicitly add an external `events_test` package test that imports both packages.",
+   "anchor": "AC-7",
+   "anchor_found": true,
+   "disposition": "resolved"
+  },
+  {
+   "id": "ed34c4fe-02",
+   "file": "plan.html",
+   "title": "task_id has no validation contract",
+   "priority": "p2",
+   "review": "AC-8 requires malformed `task_id` to produce a structured `ValidationError`, but the schema section only says `ObservationPayload.TaskID string` and the example uses `049-reflect-audit-lineage-lint`; no accepted regex or normalization rule is defined. Without a concrete format, implementers and tests cannot distinguish malformed from merely unfamiliar task identifiers. Please specify the `task_id` grammar, for example whether it must be a task-folder id like `^[0-9]{3}-[a-z0-9]+(?:-[a-z0-9]+)*$`, and route that validation through `observations.Input.Validate()` / CLI tests.",
+   "anchor": "AC-8",
+   "anchor_found": true,
+   "disposition": "resolved"
+  },
+  {
+   "id": "ed34c4fe-03",
+   "file": "plan.html",
+   "title": "Consolidate op validation is planned in the wrong layer",
+   "priority": "p1",
+   "review": "The plan says `ConsolidationPayload.Op += \"split\"` is accepted by `Validate()` and Phase 5 says `events/model_test.go` should reject unknown ops, but `events.Validate()` only validates the event envelope and explicitly leaves payload rules to owning packages (`auto-reflect/internal/events/model.go:217-220`). Today `consolidate.ParseDocument()` only rejects unknown JSON fields and empty deltas (`auto-reflect/internal/consolidate/consolidate.go:66-78`), while `internal/cli/consolidate.go` treats missing or unknown ops as skipped deltas with an exit-0 result (`auto-reflect/internal/cli/consolidate.go:155-168`; tests document skips as normal output at `internal/cli/consolidate_integration_test.go:31-32`). That means AC-8's non-zero `ValidationError` for an unknown consolidate op will not be implemented by editing `events.Validate()`. The plan needs an explicit consolidate-domain validation step, likely in `internal/consolidate`, and CLI wiring/tests that convert invalid op usage into stderr diagnostics with non-zero exit.",
+   "anchor": "schema-shapes",
+   "anchor_found": true,
+   "disposition": "resolved"
+  }
+ ],
+ "id": "049@019f0db2",
+ "anchored": 1.0,
+ "est_tokens": 11945,
+ "source": {
+  "repo": "mistakenot/auto-stack",
+  "doc_root": "repo/docs/tasks/049-reflect-audit-lineage-lint"
+ }
+}

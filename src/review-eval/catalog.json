@@ -1,0 +1,1846 @@
+[
+ {
+  "session": "019e55c5-5f52-7a71-bcd0-c341ecae1d95",
+  "started": "2026-05-23T16:57:38.920Z",
+  "task": "001-ts-import-graph",
+  "repo_sha": "2dd5c7ff28c9d035baa06280505c9dba35cca7d3",
+  "task_dir_at_sha": false,
+  "docs": {
+   "solution.md": 8841,
+   "requirements.md": 5026
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "ecae1d95-01",
+    "file": "solution.md",
+    "title": "Missing context and execution plan docs",
+    "priority": "p1",
+    "review": "This task folder currently contains only `requirements.md` and `solution.md`. The task-review workflow expects `context.md` and `plan.md` as well, so there is no way to verify code snippets/line references, phase ordering, exact commands, or success criteria before execution. Add those docs before marking this ready to implement.",
+    "anchor": "# Solution: Task 001",
+    "anchor_found": true,
+    "disposition": "rejected"
+   },
+   {
+    "id": "ecae1d95-02",
+    "file": "solution.md",
+    "title": "Re-export ast-grep pattern does not parse",
+    "priority": "p1",
+    "review": "I tested `ast-grep run --lang ts -p 'export $$$' --json=stream` against a TypeScript snippet containing `export { A } from \"./a\";`, and ast-grep exits before producing matches because the query is not a valid pattern. As written, the scanner would fail before satisfying AC-2 for re-exports. Replace this with a valid re-export rule/pattern and cover it in scanner tests.",
+    "anchor": "| `export $$$` | Re-exports (`export { X } from \"Y\"`) \u2014 post-filtered for `from` clause |",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "ecae1d95-03",
+    "file": "solution.md",
+    "title": "Side-effect imports are matched but not extracted",
+    "priority": "p1",
+    "review": "`import $$$` can match a side-effect import such as `import \"./side\";`, but the documented static regex only extracts `from \"...\"`. That means AC-2's `import \"X\"` case has no source path to add to the graph. Add a separate extraction case for import declarations whose match text is only `import \"specifier\";` and test it.",
+    "anchor": "Import path extraction uses regex on the match `text` field: `from\\s+['\"]([^'\"]+)['\"]` for static/re-export, `['\"]([^'\"]+)['\"]` inside parens for dynamic/require.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "ecae1d95-04",
+    "file": "solution.md",
+    "title": "Default JSON output contract is inconsistent",
+    "priority": "p2",
+    "review": "AC-1 requires an adjacency list mapping each `.ts`/`.tsx` file to its imported files, but the only concrete JSON model shown here is `Graph{Root, Nodes, Edges}`. Either update the requirements to accept node/edge JSON or define the formatter's exact adjacency payload and add tests against that schema; otherwise the implementation can satisfy this model while missing AC-1's output shape.",
+    "anchor": "```",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "ecae1d95-05",
+    "file": "solution.md",
+    "title": "Checked-in fixtures are currently ignored by git",
+    "priority": "p1",
+    "review": "Root `.gitignore` contains `**/testdata/`; `git check-ignore` reports both `auto-graph/testdata/fixtures/...` and `auto-graph/e2e/testdata/...` as ignored. AC-6 and AC-7 require checked-in fixtures/snapshots, so the plan needs either a `.gitignore` exception, a non-ignored fixture path, or an explicit force-add step.",
+    "anchor": "```",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "ecae1d95-06",
+    "file": "solution.md",
+    "title": "Public-repo e2e tests need to be opt-in",
+    "priority": "p1",
+    "review": "The solution places clone-and-snapshot tests in `auto-graph/e2e/e2e_test.go`. In a Go module, `go test ./...` will discover that package, so the default test command can require network access and public GitHub availability. AC-7 describes an e2e script, so specify a build tag/env-gated test or a separate non-default script path, and keep offline fixture tests as the default suite.",
+    "anchor": "| AC-9 | e2e        | auto-graph/e2e/e2e_test.go (timed assertions)  |",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "001@019e55c5",
+  "anchored": 1.0,
+  "est_tokens": 3466
+ },
+ {
+  "session": "019e60fc-154d-7d90-977d-504d04e47ec1",
+  "started": "2026-05-25T21:13:13.853Z",
+  "task": "001-ts-import-graph",
+  "repo_sha": "35faa1d8aab2d578e2e1c22dce01a5d1a4eb86d8",
+  "task_dir_at_sha": false,
+  "docs": {
+   "context.md": 2984,
+   "plan.md": 11370,
+   "solution.md": 9188,
+   "requirements.md": 5032
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "04e47ec1-01",
+    "file": "solution.md",
+    "title": "Graph nodes for import-free files are not planned",
+    "priority": "p1",
+    "review": "AC-1 requires nodes for each `.ts`/`.tsx` file, but this approach only describes ast-grep import-pattern matches and an `ImportMatch` scanner result. I verified `ast-grep run --lang ts -p 'import $$$' --json=stream` returns no JSON for a `.ts` file with no imports, and the plan has no separate file walk to add leaf files as nodes. Add a TypeScript file discovery step or expand the scanner contract so files with zero imports still appear in `Graph.Nodes`.",
+    "anchor": "3. **Implement a scanner interface** (`internal/scanner/scanner.go`) that language-specific scanners implement. The TypeScript scanner shells out to ast-grep with four patterns (one per import family), parses JSON output, and extracts import paths via regex post-processing on match text",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "04e47ec1-02",
+    "file": "solution.md",
+    "title": "Side-effect imports will be matched twice unless deduped",
+    "priority": "p2",
+    "review": "I tested the documented patterns against `import \"./side\";`; both `import $$$` and `import \"$_\"` produce a match for the same statement. The design now runs both patterns but does not specify deduping `ImportMatch` values or graph edges, so AC-2 fixtures can end up with duplicate side-effect import edges. Add a dedupe rule keyed by source file, raw import string, and import kind, or make the side-effect pattern a fallback instead of an additional unconditional pass.",
+    "anchor": "Additionally, a dedicated `import \"$_\"` pattern is used to specifically match side-effect imports, verified to work with ast-grep.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "04e47ec1-03",
+    "file": "solution.md",
+    "title": "E2E golden snapshots remain ignored",
+    "priority": "p1",
+    "review": "The resolved note only unignores `auto-graph/testdata/`, but the solution still places golden snapshots under `auto-graph/e2e/testdata/`. I simulated the proposed `.gitignore` change (`**/testdata/` plus `!auto-graph/testdata/`) and files under `auto-graph/e2e/testdata/...` remain ignored. AC-7 needs checked-in snapshots, so either add an explicit `!auto-graph/e2e/testdata/` exception with child paths, move snapshots under `auto-graph/testdata/`, or document a force-add step.",
+    "anchor": "Additionally, a dedicated `import \"$_\"` pattern is used to specifically match side-effect imports, verified to work with ast-grep.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "04e47ec1-04",
+    "file": "plan.md",
+    "title": "Phase 1 verifies a binary that is not built yet",
+    "priority": "p2",
+    "review": "Step 1.7 runs `go build ./cmd/autograph/` inside `auto-graph`, which produces `auto-graph/autograph`; `./bin/autograph` is only produced later after the Makefile target is added in Phase 6. This verification will fail in Phase 1 as written. Use `cd auto-graph && ./autograph --version`, or move the `./bin/autograph` check to the Makefile integration phase.",
+    "anchor": "- [ ] Step 1.9: Verify: `cd auto-graph && go vet ./...` passes, `./bin/autograph --version` prints version",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "04e47ec1-05",
+    "file": "plan.md",
+    "title": "CLI tests for AC-4 and AC-8 are missing from the plan",
+    "priority": "p1",
+    "review": "`solution.md` maps AC-4 and AC-8 to `auto-graph/internal/cli/code_graph_test.go`, and the success criteria say `go test ./...` covers those ACs. The changes table and Phase 5 steps never create `code_graph_test.go`, so ast-grep-missing behavior and language auto-detection/error handling have no planned unit coverage. Add the test file and steps for dependency-check and language-detection CLI cases.",
+    "anchor": "- [ ] Step 5.10: Create `auto-graph/internal/format/format_test.go` \u2014 test JSON/DOT/Mermaid output (AC-5)",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "04e47ec1-06",
+    "file": "plan.md",
+    "title": "E2E snapshot files are referenced but not created",
+    "priority": "p1",
+    "review": "AC-7 and `solution.md` require snapshot assertions with checked-in golden outputs under `auto-graph/e2e/testdata/`, but the plan only creates `repos.json` and `e2e_test.go`. There is no step to generate, review, or commit the snapshot files, and the current `.gitignore` pattern ignores that directory unless a separate exception is added. Add explicit snapshot creation plus the matching `.gitignore` exception or move the golden files to an unignored fixture path.",
+    "anchor": "- [ ] Step 6.2: Create `auto-graph/e2e/e2e_test.go` (with `//go:build e2e`) \u2014 clone repos to `.tmp/`, run `autograph code graph`, snapshot-assert output",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "001@019e60fc",
+  "anchored": 1.0,
+  "est_tokens": 7143
+ },
+ {
+  "session": "019e616f-b78f-7081-a7fc-b168cf8970fd",
+  "started": "2026-05-25T23:19:31.989Z",
+  "task": "002-git-history-etl",
+  "repo_sha": "ceeb35031e033cf6a1fd4a4985b6d152cbd2b656",
+  "task_dir_at_sha": false,
+  "docs": {
+   "solution.md": 6843,
+   "requirements.md": 4274,
+   "plan.md": 12784,
+   "context.md": 4237
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "cf8970fd-01",
+    "file": "requirements.md",
+    "title": "Incremental AC conflicts with append-only refs",
+    "priority": "p1",
+    "review": "This cannot be satisfied together with the resolved decision above that `git_refs` is append-only with one observation per ref per ETL run. The solution and plan also say `git_refs` is read-existing-plus-append on every run. Either AC-4 should scope \"no new rows\" to `commits`/`commit_files`/`commit_hunks`, or the append-only ref snapshot decision should change.",
+    "anchor": "- Then: no new rows are written, and the run completes quickly",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "cf8970fd-02",
+    "file": "requirements.md",
+    "title": "Discovery AC requires parquet but solution only reads cache",
+    "priority": "p1",
+    "review": "This acceptance criterion says existing session parquet is the source of workspace paths, but `solution.md` rejects parquet reading and uses only the `remotes` cache. I checked `auto-etl/cmd/run.go`: `etlSettings` currently persists only `Remotes map[string]string` in `~/.auto/etl/settings.json`, and that cache may be empty even when session parquet already exists. The plan needs either a parquet workspace scan or the AC must be rewritten to require a populated remotes cache/fresh session ETL in the same run.",
+    "anchor": "- Then: git ETL discovers repos from session workspaces and indexes their history",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "cf8970fd-03",
+    "file": "solution.md",
+    "title": "Incremental state location is inconsistent across docs",
+    "priority": "p1",
+    "review": "Requirements and this solution store `git_cursors` in `~/.auto/etl/settings.json`, while `context.md` and Phase 2 of `plan.md` say Git ETL should use `~/.auto/etl/git/sync-state.json`. I checked the current code: `settings.json` is modeled by `etlSettings` with only `Remotes`, while GitHub incremental state uses a separate `~/.auto/etl/github/sync-state.json`. Pick one storage location/schema and align requirements, solution, context, and plan before implementation.",
+    "anchor": "3. **Incremental state**: Track a set of already-seen commit SHAs per `repo_id` in `~/.auto/etl/settings.json` under `git_cursors`. On each run, `git log --all --format='%H'` returns all reachable SHAs; client-side filtering against the seen set determines which commits need detail extraction. The `--since` flag limits the initial `git log` depth on first run only.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "cf8970fd-04",
+    "file": "plan.md",
+    "title": "Git row IDs and writer dedupe are not repo-scoped",
+    "priority": "p2",
+    "review": "The planned IDs for commits/files/hunks are based on commit SHA and per-commit indexes, while the writer dedupes by `id` only. Across multiple repos or forks, the same commit SHA can appear under different `repo_id` values; deduping by `id` alone can drop one repo's row and leave `git_refs` pointing at a commit without a matching `(repo_id, commit_id)` row. Use `(repo_id, id)` as the merge key or include `repo_id` in the row IDs for all repo-scoped git datasets.",
+    "anchor": "- `commit_hunks/year=YYYY/month=MM/commit_hunks.parquet` \u2014 monthly partitions, read-merge-write by `id`",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "cf8970fd-05",
+    "file": "plan.md",
+    "title": "Full rebuild and custom output can be inconsistent with seen state",
+    "priority": "p2",
+    "review": "`auto-etl/cmd/run.go` removes only `outputDir` for `--full`; it does not clear external sync state. With the planned always-on seen-SHA state, `autoetl run --full --only git --repo-path ...` or a run against a new `--output` directory can treat every commit as already seen, write no commit/file/hunk rows, and fail AC-1/AC-3. Add a step to reset or ignore git seen state on full rebuild, or make state output-directory-aware.",
+    "anchor": "- Update seen-commit state, save atomically",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "002@019e616f",
+  "anchored": 1.0,
+  "est_tokens": 7034
+ },
+ {
+  "session": "019e6170-0fc3-75e2-83e2-f6eba8597d54",
+  "started": "2026-05-25T23:19:54.573Z",
+  "task": "003-go-import-graph",
+  "repo_sha": "ceeb35031e033cf6a1fd4a4985b6d152cbd2b656",
+  "task_dir_at_sha": false,
+  "docs": {
+   "requirements.md": 4652,
+   "solution.md": 10218
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "a8597d54-01",
+    "file": "solution.md",
+    "title": "Missing required planning docs",
+    "priority": "p1",
+    "review": "This task folder currently contains only `requirements.md` and `solution.md`; `context.md` and `plan.md` are absent. The review workflow expects all four planning docs, and without `context.md`/`plan.md` the implementer has no codebase-verified line references, phase sequence, commands, or success criteria to execute against. Add the missing docs before implementation.",
+    "anchor": "# Solution: Task 003",
+    "anchor_found": true,
+    "disposition": "rejected"
+   },
+   {
+    "id": "a8597d54-02",
+    "file": "solution.md",
+    "title": "AC-8 public repo e2e is not covered",
+    "priority": "p1",
+    "review": "AC-8 requires the e2e suite to clone a public Go repo at a pinned commit and run snapshot assertions. I checked `auto-graph/e2e/e2e_test.go`: it currently scans local `testdata` fixtures only, and `auto-graph/e2e/repos.json` contains one pinned TypeScript repo that the test code does not read. The proposed change adds only a local Go sample project and fixture detection, so AC-8 would remain unmet.",
+    "anchor": "6. **Add Go e2e test** \u2014 extend `TestEdgeReferentialIntegrity` to detect `go.mod` fixtures alongside `tsconfig.json`. Add a Go sample project under `e2e/testdata/go-sample-project/`",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "a8597d54-03",
+    "file": "solution.md",
+    "title": "Same-module matching needs path-boundary and root-package handling",
+    "priority": "p2",
+    "review": "The proposed `strings.HasPrefix(importPath, r.modulePath)` check can misclassify `github.com/example/projectx/pkg` as internal for module `github.com/example/project`; it should require exact match or `modulePath + \"/\"`. An exact root-package import (`importPath == modulePath`) also needs to resolve to `\".\"`, because the proposed `dirToFiles` index stores root files under `filepath.Dir(\"main.go\") == \".\"`; returning an empty path would be treated as unresolved.",
+    "anchor": "```",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "a8597d54-04",
+    "file": "solution.md",
+    "title": "Go nodes would still be labeled as TypeScript",
+    "priority": "p2",
+    "review": "`auto-graph/internal/cli/code_graph.go` currently hardcodes `Language: \"typescript\"` when creating every graph node in `buildGraph`. The solution only describes adding package-directory expansion, so a Go graph would still emit TypeScript node language metadata unless `buildGraph` receives or derives the selected language.",
+    "anchor": "### buildGraph Package Expansion",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "a8597d54-05",
+    "file": "solution.md",
+    "title": "AC-6 needs Go CLI format coverage",
+    "priority": "p2",
+    "review": "The table says no new format tests are needed, but AC-6 is specifically about `autograph code graph` on a Go project for JSON, DOT, and Mermaid. Existing `TestMultipleFormats` in `auto-graph/e2e/e2e_test.go` uses the TypeScript sample project only, so the Go scanner/resolver/graph path would not be exercised for DOT and Mermaid output.",
+    "anchor": "| AC-6 | unit       | (reuse existing formatters \u2014 no new format tests needed) |",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "a8597d54-06",
+    "file": "solution.md",
+    "title": "Performance criterion lacks a medium-project test input",
+    "priority": "p2",
+    "review": "AC-9 requires a roughly 500-file Go project completing under 3 seconds, but the proposed files add small fixtures and a local sample project only. Unless the public pinned repo or a generated fixture is specified as the medium project, `auto-graph/e2e/e2e_test.go` cannot assert this criterion meaningfully.",
+    "anchor": "| AC-9 | e2e        | auto-graph/e2e/e2e_test.go (timed assertions) |",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "003@019e6170",
+  "anchored": 1.0,
+  "est_tokens": 3717
+ },
+ {
+  "session": "019e617b-0a58-7182-8d9f-21fe4981d2f4",
+  "started": "2026-05-25T23:31:54.086Z",
+  "task": "003-go-import-graph",
+  "repo_sha": "d8266434450317df46ee5a2f6a7adfdea791b7d1",
+  "task_dir_at_sha": false,
+  "docs": {
+   "context.md": 5033,
+   "requirements.md": 4652,
+   "solution.md": 10708,
+   "plan.md": 12592
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "4981d2f4-01",
+    "file": "plan.md",
+    "title": "User-facing CLI docs omitted",
+    "priority": "p2",
+    "review": "I checked `auto-graph/internal/cli/quickstart.go` and `auto-graph/internal/cli/docs.go`; both hard-code TypeScript/tsconfig-only guidance, and `auto-graph/internal/cli/code_graph.go` help text only mentions `tsconfig.json`. Updating only `CLAUDE.md` will leave `autograph quickstart`, `autograph docs`, and `autograph code graph --help` stale after Go support. Add these files to the change list and update them in Phase 5.",
+    "anchor": "| ~ | auto-graph/CLAUDE.md | Document Go support |",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "4981d2f4-02",
+    "file": "plan.md",
+    "title": "AC-5 lacks concrete CLI test updates",
+    "priority": "p2",
+    "review": "AC-5 requires both `go.mod` auto-detection and ambiguous `go.mod`+`tsconfig.json` error handling. The repo already has `auto-graph/internal/cli/code_graph_test.go`, but its current tests cover only TypeScript detection/no-config behavior. Phase 3 changes `detectLanguage`/`runCodeGraph` without adding tests for `go.mod`, both config files, `--lang=go`, and the ast-grep check not running for Go. Add those cases before relying on `go test ./...`.",
+    "anchor": "- Verify: `go build ./...` passes",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "4981d2f4-03",
+    "file": "plan.md",
+    "title": "Fixture validation is manual, so AC-7 is not met",
+    "priority": "p1",
+    "review": "AC-7 explicitly says `go test ./...` must validate checked-in Go fixtures against expected graph output. Step 4.6 is a manual smoke check, and the planned unit tests only cover scanner/resolver behavior. Existing fixture graph coverage is in `auto-graph/e2e/e2e_test.go` behind `//go:build e2e`, so it will not run in `go test ./...`. Add a non-e2e test, for example in `internal/cli/code_graph_test.go` or a reusable graph builder test, that runs the Go fixtures and asserts expected nodes, edges, and `edge.attrs[\"import_kind\"]`.",
+    "anchor": "- Verify: no external imports appear as edges, all intra-module imports are present",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "4981d2f4-04",
+    "file": "plan.md",
+    "title": "Performance timing scope is ambiguous",
+    "priority": "p2",
+    "review": "AC-9 measures `autograph code graph ./project`, but this e2e step also includes cloning a public repo and the e2e helper builds the binary before running tests. If the timer includes clone, checkout, or build time, the assertion will be network/toolchain-dependent instead of measuring Go graph performance. Specify that the elapsed timer starts after clone/checkout and binary build, immediately around the graph command only.",
+    "anchor": "- Covers AC-8 and AC-9",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "003@019e617b",
+  "anchored": 1.0,
+  "est_tokens": 8246
+ },
+ {
+  "session": "019e617c-84f4-72c0-9922-d1b1263fd343",
+  "started": "2026-05-25T23:33:31.006Z",
+  "task": "004-context-pack",
+  "repo_sha": "d8266434450317df46ee5a2f6a7adfdea791b7d1",
+  "task_dir_at_sha": false,
+  "docs": {
+   "requirements.md": 6831,
+   "solution.md": 12216
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "263fd343-01",
+    "file": "solution.md",
+    "title": "Import-kind metadata can be lost before context selection",
+    "priority": "p2",
+    "review": "I checked `auto-graph/internal/scanner/typescript.go` and `auto-graph/internal/cli/code_graph.go`: `TypeScriptScanner.Scan` dedupes matches by `(sourceFile, importPath)`, and `buildGraph` dedupes edges by `(source, target)`. If a source has both type-only and runtime imports to the same target, or otherwise multiple relationships to the same resolved file, the current graph path keeps only one `import_kind`. The context-pack selection relies on runtime imports outranking type-only imports and retaining side-effect/dynamic/re-export risk flags, so the solution needs an explicit change to preserve or merge import kinds during the `internal/codegraph` refactor before `contextpack` consumes the graph.",
+    "anchor": "5. **Build dependency neighborhoods from the graph**. Create forward and reverse adjacency maps from import edges. Candidate priority is deterministic: seeds first; direct runtime dependencies; direct runtime dependents; direct high-risk neighbors; direct type-only neighbors; cycle members touching seeds; then second-hop neighbors as budget allows. Runtime imports outrank type-only imports; side-effect, dynamic, re-export, cycle, and high fan-in/fan-out facts are retained as risk flags.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "263fd343-02",
+    "file": "solution.md",
+    "title": "Budget rule is markdown-specific but JSON is also a returned pack",
+    "priority": "p2",
+    "review": "AC-4 and the Goals say the returned pack must stay within the requested token budget, and AC-6 requires `--format=json`. This step only gates non-seed inclusion on the \"estimated markdown payload\"; JSON adds keys, quotes, escaped newlines, and array/object syntax. Define whether the budget is computed over the canonical model independent of renderer, over each rendered format, or markdown-only with a documented exception for JSON; otherwise `--format=json` can satisfy selection tests while returning a payload that exceeds the requested budget.",
+    "anchor": "6. **Enforce the token budget with a deterministic estimator**. Use one shared estimator, `EstimateTokens(s string) = max(1, ceil(len([]rune(s)) / 4))`, for file content and emitted high-signal text. Seed files are mandatory; if seed content plus required pack metadata exceeds the limit, fail fast with a structured `seed_budget_exceeded` error that reports the minimum estimated budget. Non-seed candidates are included only while the estimated markdown payload remains within budget; omitted candidates record their estimated cost and exclusion reason.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "263fd343-03",
+    "file": "solution.md",
+    "title": "Risk flag heuristics are not deterministic enough for golden tests",
+    "priority": "p2",
+    "review": "The existing `graph.Graph` only gives paths and import edges, so flags like `high_fan_in`, `high_fan_out`, `entrypoint_like`, and `test_like` need exact derivation rules. AC-7 requires guidance for high fan-in/fan-out files, and AC-9 requires stable fixture/golden assertions, but the solution does not define fan-in/fan-out thresholds or path/name heuristics for entrypoint/test detection. Add those rules so implementers and tests do not choose incompatible thresholds.",
+    "anchor": "Roles stay intentionally small: `seed`, `dependency`, `dependent`, `type_dependency`, `type_dependent`, `cycle_neighbor`, and `transitive_neighbor`. Flags capture facts such as `side_effect_import`, `dynamic_import`, `reexport`, `cycle`, `high_fan_in`, `high_fan_out`, `entrypoint_like`, and `test_like`.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "263fd343-04",
+    "file": "solution.md",
+    "title": "Markdown contract omits the required omitted token total",
+    "priority": "p2",
+    "review": "AC-4 says successful output reports `token_limit`, `estimated_tokens`, and `omitted_tokens`. The model includes `OmittedTokens`, but the default markdown shape only shows `Budget: 8420/12000 tokens` and per-candidate omitted costs. Since markdown is the default output, add the omitted token total to the markdown contract and golden tests so AC-4 is covered outside JSON mode.",
+    "anchor": "````",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "004@019e617c",
+  "anchored": 1.0,
+  "est_tokens": 4761
+ },
+ {
+  "session": "019e648f-092f-7b81-9d57-c760c4d4eb92",
+  "started": "2026-05-26T13:52:36.149Z",
+  "task": "006-autograph-quote-jsonc-fixes",
+  "repo_sha": "b4cb3b575661f88f08fdb2b4d4776b74c88320f3",
+  "task_dir_at_sha": false,
+  "docs": {
+   "requirements.md": 4314,
+   "solution.md": 7533,
+   "context.md": 4941,
+   "plan.md": 11042
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "c4d4eb92-01",
+    "file": "requirements.md",
+    "title": "AC-7 names the wrong command for e2e coverage",
+    "priority": "p2",
+    "review": "I checked `auto-graph/e2e/e2e_test.go` and it is guarded by `//go:build e2e`, so `cd auto-graph && go test ./...` will not run the e2e tests or their golden fixtures. If AC-7 requires e2e coverage, the acceptance command needs to include `go test -tags=e2e ./e2e/`; otherwise this AC can pass while the e2e coverage never runs.",
+    "anchor": "- Then: tests exercise single-quoted re-exports, double-quoted re-exports, JSONC tsconfig with trailing commas, and JSONC tsconfig with comments \u2014 all passing",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "c4d4eb92-02",
+    "file": "solution.md",
+    "title": "Expected e2e edge count conflicts with graph dedupe",
+    "priority": "p2",
+    "review": "I checked `auto-graph/internal/scanner/typescript.go`: the scanner dedupes by `(file, importPath, kind)`, and `auto-graph/internal/codegraph/build.go` merges graph edges by `(source, target)`. The `.tmp/autograph-repro` barrel has both normal and type reexports to `./Widget`, so the proposed e2e fixture should produce 4 graph edges, not a 5-edge golden file. The plan later says \"So expect 4 edges\", so the solution and golden-file description need to agree.",
+    "anchor": "4. **Create e2e fixture** \u2014 copy the `.tmp/autograph-repro` layout into `auto-graph/e2e/testdata/single-quote-jsonc-project/` with single-quoted re-exports and a JSONC tsconfig (trailing commas + comments). Add a golden file for the expected 5-edge output.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "c4d4eb92-03",
+    "file": "plan.md",
+    "title": "TestReexportSingleQuotes cannot assert duplicate same-path reexports",
+    "priority": "p1",
+    "review": "I checked `auto-graph/internal/scanner/typescript.go`; the scanner's `seenKey` is `(file, importPath, kind)` at lines 86-109. With `export { Widget } from './Widget'` and `export type { WidgetProps } from './Widget'`, both matches have the same key (`index.ts`, `./Widget`, `reexport`), so the scanner will return one `./Widget` match, not two. To verify all three reexport patterns, give the named, type, and star reexports distinct target paths or change the dedupe design explicitly.",
+    "anchor": "- Asserts 3 matches from `index.ts`: 2\u00d7 `./Widget` (reexport) + 1\u00d7 `./widget-utils` (reexport)",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "c4d4eb92-04",
+    "file": "plan.md",
+    "title": "Build signature update misses existing callers",
+    "priority": "p1",
+    "review": "I checked all current `codegraph.Build` callers. Besides `internal/cli/code_graph.go`, `auto-graph/internal/cli/code_context.go:90` calls `codegraph.Build(projectRoot, lang)`, and `auto-graph/internal/codegraph/build_test.go:118` and `:166` call `Build(dir, \"typescript\")`. If `Build` gains an `io.Writer` parameter, these must be updated or `go build ./...` / `go test ./internal/codegraph/` will not compile.",
+    "anchor": "- `auto-graph/internal/resolver/typescript_test.go`: pass `io.Writer` (e.g. `io.Discard` or `&bytes.Buffer{}`) in all existing test calls",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "c4d4eb92-05",
+    "file": "plan.md",
+    "title": "Manual smoke expected count still uses pre-dedupe total",
+    "priority": "p2",
+    "review": "This repeats the 5-edge expectation even though Step 3.2 says the two Widget reexports are deduped into one edge. With the current scanner and graph dedupe, this smoke test should expect 4 edges unless the fixture uses distinct targets for all three reexport variants.",
+    "anchor": "- Run `autograph code graph .tmp/autograph-repro --format json` \u2014 expect 5 edges (2 from dashboard + 3 from barrel)",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "006@019e648f",
+  "anchored": 1.0,
+  "est_tokens": 6957
+ },
+ {
+  "session": "019e64de-e8e3-7de0-a96a-c390119b2d1c",
+  "started": "2026-05-26T15:19:50.762Z",
+  "task": "007-autograph-doc-links",
+  "repo_sha": "4d8c72eb35a9b60966afc64d22ee0af831e8ace2",
+  "task_dir_at_sha": false,
+  "docs": {
+   "requirements.md": 3719,
+   "solution.md": 6730
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "119b2d1c-01",
+    "file": "solution.md",
+    "title": "Required planning docs are missing",
+    "priority": "p1",
+    "review": "The review workflow requires `requirements.md`, `solution.md`, `context.md`, and `plan.md`, but `docs/tasks/007-autograph-doc-links/` currently contains only `requirements.md` and `solution.md`. Without `context.md` there is no codebase-grounded map of the current signatures and patterns, and without `plan.md` there is no executable phase order or verification command list. Add those docs before implementation.",
+    "anchor": "# Solution: Task 007",
+    "anchor_found": true,
+    "disposition": "rejected"
+   },
+   {
+    "id": "119b2d1c-02",
+    "file": "solution.md",
+    "title": "Default doc scanning can fail on non-git projects",
+    "priority": "p1",
+    "review": "Current `codegraph.Build` uses filesystem discovery and can graph any directory with `go.mod` or `tsconfig.json`. The proposed default path calls autodoc `linkscan.ScanFiles`, whose implementation shells out to `git -C <root> ls-files` and returns an error when the target is not a Git worktree (`auto-doc/internal/linkscan/linkscan.go`). Because docs are enabled by default, `autograph code graph/context <dir>` would start failing before producing current output for non-git projects, violating AC-6 and the existing behavior. The plan needs an explicit no-op/fallback for this error class, or a scanner wrapper that preserves autograph's filesystem support.",
+    "anchor": "- `Enrich(g *graph.Graph, links []Link)` \u2014 adds `NodeDoc` nodes and `EdgeDocLink` edges to an existing graph. Deduplicates: multiple tags from the same code file to the same doc produce one edge.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "119b2d1c-03",
+    "file": "solution.md",
+    "title": "`doc_link` edges will be selected as import dependencies",
+    "priority": "p1",
+    "review": "I checked `auto-graph/internal/contextpack/builder.go`: `buildAdjacencyMaps` indexes every graph edge, and `collectCandidates`' direct dependency/dependent loops iterate `fwd`/`rev` without checking `EdgeKind`; `isRuntimeImport` returns true when import attrs are absent. If `EdgeDocLink` edges are added to the same graph, a seed's linked doc will be added first as role `\"dependency\"` at priority 10, so the proposed priority 15 `role: \"doc\"` branch will not win. The solution needs to require filtering existing import-neighborhood logic to `graph.EdgeImport` or using separate adjacency maps before adding doc-specific candidates.",
+    "anchor": "5. **Extend context pack candidate collection** \u2014 add a new step in `collectCandidates` that iterates `EdgeDocLink` edges in the graph. Doc files linked to seed files become candidates at Priority 15 with `role: \"doc\"`. Doc files linked to non-seed included files become candidates at Priority 35 with `role: \"doc\"`. The builder reads doc file content and includes it in the pack like any other file.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "007@019e64de",
+  "anchored": 1.0,
+  "est_tokens": 2612
+ },
+ {
+  "session": "019e6599-d607-78c0-8ac1-ac4d2bb50d63",
+  "started": "2026-05-26T18:44:01.171Z",
+  "task": "008-commit-session-link",
+  "repo_sha": "0ea36adc43943dea77a2d6b66fad161d4558ced4",
+  "task_dir_at_sha": false,
+  "docs": {
+   "solution.md": 5763,
+   "plan.md": 10643,
+   "context.md": 4406,
+   "requirements.md": 4595
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "2bb50d63-01",
+    "file": "solution.md",
+    "title": "Fallback key is not scoped to the repository",
+    "priority": "p1",
+    "review": "The messages parquet dataset is global, and `AgentMessage` already carries `workspace` and `git_remote` (`auto-etl/internal/model/model.go:51-52`, populated in `auto-etl/internal/transform/transform.go:376-377`). Indexing only by `short_sha` with first-match-wins can attach a commit to an unrelated repo/session if two repos share the same abbreviation or if forked repos produce overlapping output. The link step needs repo/workspace scoping or explicit duplicate-prefix ambiguity handling before setting `session_id`.",
+    "anchor": "4. Builds an index: `short_sha \u2192 session_id`",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "2bb50d63-02",
+    "file": "solution.md",
+    "title": "Fallback lookup will miss normal 7-character commit output",
+    "priority": "p1",
+    "review": "`parseCommitLog` currently sets `Commit.ShortID` to the first 8 characters of the full SHA (`auto-etl/internal/git/extract.go:427-430`), while normal git commit output is often a 7-character abbreviation and the fallback regex accepts 7+ characters. If a message contains `[branch abc1234]`, the planned `short_sha -> session_id` index will not match a commit whose `ShortID` is `abc12345`. Match captured abbreviations as prefixes of the full commit SHA, and treat ambiguous prefixes as no-match rather than guessing.",
+    "anchor": "5. For each commit where `SessionID` is still empty, looks up its `ShortID` in the index",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "2bb50d63-03",
+    "file": "solution.md",
+    "title": "Retroactive fallback does not reach already-seen commits",
+    "priority": "p1",
+    "review": "The current git extractor returns only commits not present in `config.SeenSHAs` (`auto-etl/internal/git/extract.go:152-184`). Calling `LinkSessionIDs` only on `result.Commits` means a normal ETL run after this change will not populate `session_id` for commits already written to parquet, and `WriteGit` only rewrites commit partitions that receive incoming commits (`auto-etl/internal/writer/git.go:57-74`). The design calls the fallback retroactive, so it needs either an explicit full-rebuild/backfill requirement or a step that reads existing commit partitions, links them, and rewrites them.",
+    "anchor": "This runs as a **separate function call** after `ExtractRepo` returns, not inside it. The git extraction stays pure (no cross-dataset dependency). The caller (the `git` CLI command handler) calls `LinkSessionIDs(commits, messagesDir)` before passing results to the writer.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "2bb50d63-04",
+    "file": "plan.md",
+    "title": "go.mod omits the local auto-shared dependency",
+    "priority": "p1",
+    "review": "Step 3.4 imports `github.com/mistakenot/auto-shared/version`, and `docs/auto-package-patterns.md` says new auto-* modules should use `replace ../auto-shared`. Existing modules such as `auto-etl/go.mod` require `github.com/mistakenot/auto-shared v0.0.0` and replace it with `../auto-shared`. With only Cobra in `go.mod`, `cd auto-config && go build ./...` cannot resolve the local shared module reliably. Add the `auto-shared` require and replace entries in Step 3.1.",
+    "anchor": "Run `cd auto-config && go mod tidy`.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "2bb50d63-05",
+    "file": "plan.md",
+    "title": "init behavior conflicts with existing autoconfig requirements",
+    "priority": "p2",
+    "review": "`auto-config/docs/requirements.md` already defines `autoconfig init` as creating `~/.auto/settings.json` and `~/.auto/config/settings.json`, with `init --project` also creating `.auto/config/settings.json` (R2, lines 139-144), and the same doc says command output defaults to JSON. This plan would ship `init` with a successful no-op placeholder and `init --project` with only hook installation plus a stderr success message. Either include the documented settings bootstrap/JSON behavior in this task or update the requirements/scope so the new CLI does not immediately contradict its own docs.",
+    "anchor": "- Verify: `cd auto-config && go build ./...` compiles cleanly.",
+    "anchor_found": true,
+    "disposition": "rejected"
+   }
+  ],
+  "id": "008@019e6599",
+  "anchored": 1.0,
+  "est_tokens": 6351
+ },
+ {
+  "session": "019e6a30-1301-7480-a52e-66ab9d05b04f",
+  "started": "2026-05-27T16:06:36.045Z",
+  "task": "010-autosearch-co-change",
+  "repo_sha": "7c9acb0374aa17e68b0cff6dbeedea28738023f1",
+  "task_dir_at_sha": false,
+  "docs": {
+   "requirements.md": 13732
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "9d05b04f-01",
+    "file": "requirements.md",
+    "title": "Missing planning documents",
+    "priority": "p1",
+    "review": "I checked `docs/tasks/010-autosearch-co-change/` and it currently contains only `requirements.md`. The review-task workflow expects `solution.md`, `context.md`, and `plan.md` as well, so this review cannot verify implementation file paths, current-code snippets, phase ordering, or test commands. Add those docs before treating this task as ready for execution review.",
+    "anchor": "# Task 010: Autosearch Co-Change Query",
+    "anchor_found": true,
+    "disposition": "rejected"
+   },
+   {
+    "id": "9d05b04f-02",
+    "file": "requirements.md",
+    "title": "`branches_touched` is not derivable from current parquet",
+    "priority": "p2",
+    "review": "Current `GitRef` rows store only ref tips (`id`, `repo_id`, `ref_name`, `ref_type`, `commit_id`, `is_default`, `is_remote`, plus provenance fields in `auto-etl/internal/model/git.go`). A DuckDB-only query over `commits`, `commit_files`, and `git_refs` can tell when a touched commit is exactly a ref tip, but not which observed branches contain that commit. Define `branches_touched` as ref tips only, allow an additional local git containment query, or extend ETL data to record commit-to-ref membership.",
+    "anchor": "- The JSON output's top-level `metadata` block contains: `file` (input path as given), `resolved_path` (path relative to repo root), `exists_in_workspace` (bool), `language` (inferred from extension), `repo` (origin remote URL or repo id), `total_commits` (commits touching A after filters), `first_touched` and `last_touched` (ISO dates), `top_authors` (up to 5 with counts), `top_sessions` (up to 5 session IDs in recency order), `avg_files_per_commit` (float, mean cohort size when A was touched), `renamed_from` (array of `{path, until_date}` if A had prior names), `branches_touched` (array of ref names), `related_files_found` (int, count above threshold), `params_used` (object: `{decay_tau_days, large_commit_cutoff, min_co_commits, min_commits_a, limit}`)",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "9d05b04f-03",
+    "file": "requirements.md",
+    "title": "Remediation uses the wrong binary name",
+    "priority": "p2",
+    "review": "The ETL command is `autoetl`, not `auto-etl`: the root command uses `Use: \"autoetl\"` and the repo `Makefile` builds `auto-etl` into `bin/autoetl`. AC-17 repeats the hyphenated command. Update the remediation/examples to use the executable command users can actually run.",
+    "anchor": "- Then: it exits non-zero with a clear stderr message indicating which condition failed and the remediation (`run auto-etl run --only git` for missing data; cd into a repo for the toplevel resolution case). stdout remains empty / parseable.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "9d05b04f-04",
+    "file": "requirements.md",
+    "title": "Fixture column list does not match production schema",
+    "priority": "p1",
+    "review": "The projected fixture columns conflict with the actual parquet tags in `auto-etl/internal/model/git.go`. `Commit` has `id`, `short_id`, `message`, and `message_truncated`; it does not have `sha`, `short_sha`, or `subject`. `CommitFile` has `file_path`, `insertions`, and `deletions`; it does not have `path` or `additions`. As written, either fixture generation will fail or production query code will need fixture-only branches, which contradicts the \"same column names\" requirement.",
+    "anchor": "- Total checked-in size MUST be < 1 MB. A sidecar `SHA.txt` records the source commit hash the snapshot was built from. Schema for retained columns MUST exactly match the production schema (same types, same column names) so production code paths can read the fixture without conditional branches.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "9d05b04f-05",
+    "file": "requirements.md",
+    "title": "Full repo/ref fixtures conflict with deterministic regeneration",
+    "priority": "p1",
+    "review": "AC-16 keeps `git_repositories` and `git_refs` full, but current rows include volatile/local fields such as `repo_path`, `worktree_path`, `host_id`, `first_seen_at`, `last_seen_at`, `etl_run_id`, and `collected_at`; `git_refs.id` also includes `collected_at`. AC-17 requires byte-identical output when rerun with no git-history changes. Those requirements are incompatible unless the fixture projection drops or normalizes volatile fields, or the ETL exposes a fixture mode with fixed provenance values.",
+    "anchor": "- Total checked-in size MUST be < 1 MB. A sidecar `SHA.txt` records the source commit hash the snapshot was built from. Schema for retained columns MUST exactly match the production schema (same types, same column names) so production code paths can read the fixture without conditional branches.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "9d05b04f-06",
+    "file": "requirements.md",
+    "title": "Example diff-column assertion fails after projection",
+    "priority": "p2",
+    "review": "AC-16 requires dropping the `diff` column from `commit_files`, so the example DuckDB query with `WHERE diff IS NOT NULL` will fail with a missing-column/binder error instead of returning 0. Make column-list inspection the required check, or specify that the non-null query only runs after confirming the column exists.",
+    "anchor": "- Then: an automated assertion step verifies that the fixture directory contains NONE of the following: a `messages/` directory, a `sessions/` directory, a `commit_hunks/` directory, or any `diff` column on `commit_files` (asserted via `duckdb -c \"SELECT count(*) FROM read_parquet('.../commit_files/**/*.parquet') WHERE diff IS NOT NULL\"` returning 0, or via column-list inspection). Failure of any check fails the target with a clear error naming the offending dataset/column. This guard exists so a future schema change cannot silently reintroduce private content.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "010@019e6a30",
+  "anchored": 1.0,
+  "est_tokens": 3433
+ },
+ {
+  "session": "019e6e93-ec79-7b72-a1dd-cc730cdb1b15",
+  "started": "2026-05-28T12:34:08.645Z",
+  "task": "010-autosearch-co-change",
+  "repo_sha": "7c9acb0374aa17e68b0cff6dbeedea28738023f1",
+  "task_dir_at_sha": false,
+  "docs": {
+   "solution.md": 10973,
+   "requirements.md": 15905
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "0cdb1b15-01",
+    "file": "requirements.md",
+    "title": "Ref-tip join key does not match production parquet",
+    "priority": "p1",
+    "review": "I checked `auto-etl/internal/git/extract.go`: `parseCommitLog` writes `commits.id` as `<repoID>-<sha>`, and `commit_files.commit_id` uses that prefixed value, while `parseForEachRef` writes `git_refs.commit_id` as the raw `%(objectname)` SHA. A `commits` / `git_refs` join \"ON commit_id\" will produce no matches unless the query strips/adds the repo prefix or ETL normalizes `git_refs.commit_id`. AC-5 and the solution need to specify the exact join key before `ref_tips_at_touched_commits` is implementable.",
+    "anchor": "- Note on `ref_tips_at_touched_commits`: this is derivable from current parquet (`commits` \u2a1d `git_refs` ON commit_id). Full \"which branches CONTAIN this commit\" would require either a local `git for-each-ref --contains` shell-out (out of scope for v1; couples this command to a working tree) or extending ETL to materialise commit\u2192ref membership (also out of scope). The narrower ref-tip field is honest about what current data supports.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "0cdb1b15-02",
+    "file": "solution.md",
+    "title": "Repo resolution omits path-derived repo IDs",
+    "priority": "p2",
+    "review": "`auto-etl/internal/git/extract.go` handles repos without an origin remote by computing `repo_id` from the repo path (`ComputeRepoIDFromPath` when `NormalizeRemoteURL(repo.Remote)` is empty). The proposed `ResolveRepo` only runs `git remote get-url origin` and matches `git_repositories.repo_remote_normalized`, so a valid `autoetl run --repo-path` dataset for a local-only repo would fail unless the hidden test flag is used. Either add the same path-derived fallback or make no-origin repos explicitly invalid in AC-1/AC-10.",
+    "anchor": "1. **Resolve repo.** From the input path, run `git rev-parse --show-toplevel` and `git remote get-url origin`, normalise the remote, and match it against `git_repositories.repo_remote_normalized` to get `repo_id`. Fail fast (non-zero, stderr) if the path is outside a git repo or no matching repo exists in the parquet. A hidden `--repo-id` flag overrides resolution (tests, odd remotes).",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "0cdb1b15-03",
+    "file": "solution.md",
+    "title": "Candidate paths are not canonicalized after renames",
+    "priority": "p2",
+    "review": "AC-4 requires each related file's `path` to be the current path, but the approach only builds rename lineage for input file A. Historical co-changes with a candidate that was later renamed will be grouped under the old path and can be emitted as the related `path`, instead of being merged into the candidate's current path. Specify either candidate-side rename canonicalization or relax AC-4 to return observed historical paths.",
+    "anchor": "4. **Build rename lineage.** A recursive CTE over `cf` follows `change_type='R'` edges (`file_path` \u2190 `old_path`) backward from the input path, yielding the full set of historical paths (\"file A\") plus the rename points for `renamed_from`.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "0cdb1b15-04",
+    "file": "solution.md",
+    "title": "`Wb` must be computed outside the co-occurrence self-join",
+    "priority": "p1",
+    "review": "The scoring block correctly defines `Wb` as the weighted sum over all commits touching candidate B. Step 5 says the self-join of A-touched commits produces `Wab` and `Wb`; if implemented literally, `Wb` only sees A-and-B co-occurring commits, so `Wb == Wab`, `confidence_b_to_a` becomes 1 for every candidate, and lift is inflated. Add a separate candidate-total aggregate over all filtered `cf` rows, plus a test where B has independent non-A commits.",
+    "anchor": "5. **Aggregate in SQL.** Drop commits with `files_changed > 50`. Self-join `cf` on `commit_id` to pair A's lineage paths with co-touched files; `GROUP BY` candidate path to produce per-candidate `Wab` (\u03a3 weight), raw `co_commits`, `last_co_change`, and `Wb`. Scalar aggregates `Wa` and `Wn`. Window functions produce per-candidate top-5 authors, top-5 sessions (recency), and top-3 sample commits.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "0cdb1b15-05",
+    "file": "solution.md",
+    "title": "AC-15 docs command is not planned or tested",
+    "priority": "p2",
+    "review": "Current `auto-search/internal/cli/root.go` registers `init`, `index`, `search`, `stats`, `session`, `message`, `skills`, `quickstart`, `agents`, and `update`, but no `docs` command. Requirements AC-15 says `autosearch docs` must enumerate the co-change command, while the solution only updates `quickstart.go` and the AC-15 test row only checks `--help` and quickstart. Add a docs command/update and test it, or revise AC-15 to match the current CLI surface.",
+    "anchor": "- **AC-15 (quickstart/docs)** \u2014 **revised.** Document the command and flags; no duckdb dependency to mention.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "010@019e6e93",
+  "anchored": 1.0,
+  "est_tokens": 6719
+ },
+ {
+  "session": "019e7392-d1ca-75c0-91b8-a38051e8c3e1",
+  "started": "2026-05-29T11:51:02.351Z",
+  "task": "010-autosearch-co-change",
+  "repo_sha": "a78aa5c3f166ae935b91622dab1034bb4419a43d",
+  "task_dir_at_sha": false,
+  "docs": {
+   "solution.md": 13119,
+   "context.md": 7777,
+   "plan.md": 11112,
+   "requirements.md": 16834
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "51e8c3e1-01",
+    "file": "solution.md",
+    "title": "ResolveRepo cannot run git commands from file paths",
+    "priority": "p1",
+    "review": "The design says to resolve the repo \"from the input path\" with `git rev-parse --show-toplevel`, but the command has to accept `autosearch co-change <path/to/file>` and unknown/untracked files. I checked git behavior in this repo: `git -C auto-etl/internal/git/extract.go rev-parse --show-toplevel` fails with \"Not a directory\", and `git -C no/such/path.go rev-parse --show-toplevel` fails with \"No such file or directory\". Specify the path resolution algorithm before implementation: for existing files use the parent directory; for non-existent relative paths use the current working directory or nearest existing parent inside the repo; then compute `resolved_path` relative to the repo root. Add CLI tests for an existing file path and a non-existent file path inside a repo so AC-1/AC-9 are covered.",
+    "anchor": "1. **Resolve repo.** From the input path, run `git rev-parse --show-toplevel` and `git remote get-url origin`, normalise the remote (via the shared `NormalizeRemoteURL`), and match it against `git_repositories.repo_remote_normalized` to get `repo_id`. If the repo **has no origin remote**, the command does not silently guess: it exits non-zero with an actionable error (\"repo has no origin remote; pass `--repo-id <id>` \u2014 find it via `autoetl`/`git_repositories`\"). A `--repo-id` flag overrides resolution for that case (and for tests / odd remotes). Path-derived matching (auto-etl's `ComputeRepoIDFromPath` fallback) is intentionally NOT used for resolution because `git_repositories.repo_path` is host-volatile and dropped from the test fixture (AC-16), so it would be unreliable and untestable. This narrowing is reflected in AC-1/AC-10.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "51e8c3e1-02",
+    "file": "solution.md",
+    "title": "Extending global Discover affects the existing indexer",
+    "priority": "p2",
+    "review": "`auto-search/internal/indexdb/indexer.go` calls `etlscan.Discover` in both `FullBuild` and `IncrementalUpdate`, but its switch only handles `sessions` and `messages`; unknown datasets still get `index_state` rows and increment `FilesProcessed`. If `Discover` starts returning `commits`, `commit_files`, `git_repositories`, and `git_refs`, then `autosearch index` against normal `~/.auto/etl/output` will silently \"process\" git parquet without indexing it, which conflicts with the solution's rejected alternative that git data is not persisted into the main FTS index. Make discovery dataset-scoped (for example `DiscoverDatasets(inputRoot, []string{...})`) so the existing indexer still sees only sessions/messages, or add explicit indexer filtering/tests for git datasets.",
+    "anchor": "2. **Discover + read parquet (column-pruned).** Extend `etlscan.Discover` to also find the `commits`, `commit_files`, `git_repositories`, `git_refs` datasets. Read only the columns the query needs via slim parquet-tagged structs (parquet-go prunes columns), filtered to `repo_id`.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "51e8c3e1-03",
+    "file": "requirements.md",
+    "title": "Fixture regen uses ambient git sync state",
+    "priority": "p1",
+    "review": "The example `autoetl run --repo-path . --output <tmp> --only git` is not deterministic on its own. I checked `auto-etl/cmd/run.go`: `runGitETL` loads `gitextract.GitSyncStatePath()` from `~/.auto/etl/git/sync-state.json`, passes `repoState.SeenSHAs` into `ExtractRepo`, and `auto-etl/internal/git/extract.go` filters those SHAs out before writing commits/files. On a developer machine that has already indexed this repo, `make fixtures` can emit an empty or partial fixture even though the output directory is temporary. AC-17 needs to require an isolated HOME/auto config for the autoetl invocation, or a fixture-specific state path/full-rebuild mechanism in a temp directory. Do not rely on plain `--full` against the real HOME because current `--full` removes the user's global git sync state.",
+    "anchor": "- Then: the target (a) invokes the `autoetl` binary against this repo only (e.g. `autoetl run --repo-path . --output <tmp> --only git`) into a temp dir, (b) runs a Go `parquet-go`-based fixture builder that, for each retained dataset, reads the temp output, selects the projected columns, sorts by a stable key, and writes `auto-search/testdata/fixtures/auto-stack-snapshot/<dataset>/<dataset>.parquet`, (c) updates `SHA.txt` with `git rev-parse HEAD` of this repo, (d) deletes the temp dir. Re-running with no underlying changes produces byte-identical output (deterministic \u2014 sort key pinned, no embedded timestamps in non-data fields). (Projection uses `parquet-go`, not duckdb \u2014 see solution.md \"Engine decision\".)",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "51e8c3e1-04",
+    "file": "plan.md",
+    "title": "`--decay-tau` parser is underspecified for documented units",
+    "priority": "p2",
+    "review": "AC-7 documents values like `30d` and `1y`, and the plan's default is `90d`. Go's `time.ParseDuration` does not accept `d` or `y`; the existing auto-search helper `search.ParseDurationMs` accepts `m|h|d|w` but not `y`; auto-etl has a separate git `--since` converter that accepts `mo`/`y`. Specify which parser co-change should use or add a small co-change duration parser/test that accepts every unit promised by AC-7. Otherwise an implementation can easily reject the documented default/examples.",
+    "anchor": "- [ ] Step 4.5: `cli/cochange.go` + register in `root.go`; flags `--repo-id`, `--limit`, `--decay-tau` (default `90d`), `--no-decay`, `--input`; map errors to `ExitError`; JSON to stdout. Add quickstart example.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "010@019e7392",
+  "anchored": 1.0,
+  "est_tokens": 12210
+ },
+ {
+  "session": "019e82c9-0dc6-7362-9531-94d2ed0d442e",
+  "started": "2026-06-01T10:44:34.909Z",
+  "task": "011-autosearch-co-change-compact-output",
+  "repo_sha": "177de9c10496f3d907795728536f92f113edd730",
+  "task_dir_at_sha": false,
+  "docs": {
+   "requirements.md": 9677,
+   "solution.md": 10480
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "ed0d442e-01",
+    "file": "requirements.md",
+    "title": "JSON preservation conflicts with planned params removal",
+    "priority": "p1",
+    "review": "AC-1 says `--json` keeps the existing task 010 JSON envelope unchanged. I checked `auto-search/internal/cochange/types.go`: `ParamsUsed` currently emits `decay_tau_days`, `large_commit_cutoff`, `min_co_commits`, `min_commits_a`, and `limit`. `solution.md` step 1 / Files remove `large_commit_cutoff` and `limit` from the JSON payload. Those requirements cannot both pass: existing JSON tests either keep those fields or the schema is intentionally revised. Please decide whether `--json` preserves the task 010 `params_used` shape, or AC-1/AC-12a should explicitly allow the breaking `params_used` change.",
+    "anchor": "- Then: stdout contains the compact text format defined in AC-2/AC-3 (header + ranked rows + optional disclosure); `--json` continues to emit the existing task 010 JSON envelope (`_meta`, `metadata`, `related_files`) unchanged, with every field at full precision.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "ed0d442e-02",
+    "file": "requirements.md",
+    "title": "Score precision wording is inconsistent",
+    "priority": "p2",
+    "review": "AC-3/AC-4 say scores use \"2 significant figures\", but the examples (`1.00`) and `solution.md` use fixed two fractional digits via `strconv.FormatFloat(x, 'f', 2, 64)`. Those differ for small normalized scores; for example `0.0049` becomes `0.00` with two decimal places, not two significant figures. Choose either fixed two decimal places or true significant-figure formatting so renderer tests are deterministic.",
+    "anchor": "- Then: each score is divided by the top-row raw score in the same result set so the top row reads `1.00` and all subsequent rows are in `[0.00, 1.00]`, formatted to 2 significant figures. JSON mode (`--json`) continues to emit the raw, unnormalized score at full precision. Ranking order is unchanged by normalization (it's a positive monotonic rescaling).",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "ed0d442e-03",
+    "file": "requirements.md",
+    "title": "Text mode omits the existing unknown-file metadata case",
+    "priority": "p2",
+    "review": "Task 010 AC-9 still allows an input path that never appears in git history; current `cochange.Run` returns `total_commits: 0`, `related_files: []`, and no warning for that case. AC-11 covers only the insufficient-history warning path. With compact text now the default, the renderer needs an explicit output contract and test for unknown files; otherwise an implementation may print only a header with an empty date range or silently omit useful status.",
+    "anchor": "- Then: only the header is printed, followed by a single line `insufficient history` and no rows; `--json` continues to emit the existing `warning: \"insufficient history\"` envelope.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "ed0d442e-04",
+    "file": "requirements.md",
+    "title": "Output glyph contract conflicts with plain ASCII scope",
+    "priority": "p2",
+    "review": "AC-2/AC-3/AC-7 require or exemplify non-ASCII glyphs (`\u2192`, `\u00d7`, and an em dash), and `solution.md` uses a Unicode ellipsis for subject truncation, but this scope line says the output is \"Plain ASCII\". Pick one output contract and mirror it in renderer tests; it also affects whether the budget approximation can safely use Go `len(s)` bytes or must count characters/runes.",
+    "anchor": "- Color, terminal-width adaptation, or TTY-aware padding. Plain ASCII, fixed column rendering.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "ed0d442e-05",
+    "file": "solution.md",
+    "title": "Missing context and execution plan docs",
+    "priority": "p1",
+    "review": "I checked `docs/tasks/011-autosearch-co-change-compact-output/` and it currently contains only `requirements.md` and `solution.md`. The `review-task` workflow expects `context.md` and `plan.md` as well, so this task cannot be reviewed as ready for execution: there is no verified codebase context with snippets/line references and no phase order or test-command plan to validate. Add those docs before treating this as implementation-ready.",
+    "anchor": "# Solution: Task 011",
+    "anchor_found": true,
+    "disposition": "rejected"
+   },
+   {
+    "id": "ed0d442e-06",
+    "file": "solution.md",
+    "title": "`--limit` removal misses user-facing docs cleanup",
+    "priority": "p2",
+    "review": "AC-10 requires `--limit` to be removed from help text and task-010 documentation references. I checked `auto-search/internal/cli/quickstart.go:207`: quickstart still advertises \"Limit results and disable time decay\" with `autosearch co-change internal/cli/root.go --limit 10 --no-decay`. The solution lists `cochange.go` and `cochange_integration_test.go` for CLI work but does not include quickstart or task-doc cleanup, so an executor could remove the flag while leaving user-facing docs stale. Add the quickstart/task-doc updates and a test/assertion that quickstart no longer shows co-change `--limit`.",
+    "anchor": "- Remove the `Limit` field from `cochange.Options` and the `LargeCommitCutoff`-related plumbing in `cochange.Run`. The engine no longer caps rows \u2014 text-mode truncation is rendering-only; JSON mode emits everything that survived `MinCoCommits`.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "011@019e82c9",
+  "anchored": 1.0,
+  "est_tokens": 5039
+ },
+ {
+  "session": "019e82de-a0e9-7a53-8642-6c85a36333d1",
+  "started": "2026-06-01T11:08:08.814Z",
+  "task": "011-autosearch-co-change-compact-output",
+  "repo_sha": "177de9c10496f3d907795728536f92f113edd730",
+  "task_dir_at_sha": false,
+  "docs": {
+   "plan.md": 23428,
+   "requirements.md": 15549,
+   "solution.md": 14230,
+   "context.md": 10722
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "a36333d1-01",
+    "file": "solution.md",
+    "title": "renderRow parameter conflicts with treeDistance contract",
+    "priority": "p2",
+    "review": "AC-3's distance is between the row path's directory and the seed path's directory. The proposed `treeDistance(a, b)` drops basenames from both arguments, but `renderRow` takes `seedDir`; passing `seedDir` to a function that drops a basename will misclassify same-directory rows (for example, seed `src/hot.go`, row `src/other.go`, and `seedDir == \"src\"` treats the seed directory as a basename and yields `d1` instead of `d0`). Make the renderer pass the full seed path to `treeDistance`, or change the helper contract to accept directories explicitly.",
+    "anchor": "Score normalization (AC-4) is computed once over the slice as `raw / rawTop` then formatted via `strconv.FormatFloat(x, 'f', 2, 64)` (always 2 fractional digits, top row reads `1.00`). Subject truncation: hard cap at 60 chars, trailing ellipsis `\u2026` (single rune) on overflow; SHA = first 7 chars of the most-recent sample commit (already populated by `FillCandidateDetails`).",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "a36333d1-02",
+    "file": "solution.md",
+    "title": "Budget helper still uses byte length in solution",
+    "priority": "p2",
+    "review": "AC-8 and plan Step 2.3 require `utf8.RuneCountInString` because renderer output deliberately includes `\u2192`, `\u00d7`, `\u2014`, and `\u2026`. This solution step and the `render.go` outline below still specify `(len(s)+3)/4`; `len` counts UTF-8 bytes, not runes, so budget tests would use a different contract and can over-trim rows containing the permitted glyphs. Update the solution and outline to the rune-count formula.",
+    "anchor": "- The \"prospective disclosure\" included in the budget check uses the same composition so the final string is provably under budget.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "a36333d1-03",
+    "file": "plan.md",
+    "title": "Manual go run command targets the wrong package",
+    "priority": "p2",
+    "review": "The `auto-search` module root has no non-test Go files; the binary entrypoint is `auto-search/cmd/autosearch/main.go`. The manual command here and Step 4.6 use `go run .`, which will not run the CLI from `auto-search/`. Use `go run ./cmd/autosearch ...` (or the built `autosearch` binary) for the manual verification commands.",
+    "anchor": "- [ ] Manual: `cd auto-search && go run . co-change internal/cli/root.go` \u2014 eyeball default text output (header + ranked rows, no JSON, no `--limit` advertised)",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "a36333d1-04",
+    "file": "plan.md",
+    "title": "Unknown-file text path adds an extra header line",
+    "priority": "p1",
+    "review": "AC-11 says when `metadata.total_commits == 0`, text output has line 1 = seed path and line 2 = the literal `no history for this file`; it explicitly omits commit count and date because there are no commits to count. This step says `header + \"\\nno history for this file\\n\"`, but Step 2.4 defines `renderHeader` as a two-line header containing `<TotalCommits> commits...`, so a literal implementation would produce three lines (`0 commits...` plus no-history) and violate AC-11. Split the unknown-file case before calling the normal two-line header, or define a metadata-only header variant for `total_commits == 0`.",
+    "anchor": "- [ ] Step 2.5: Implement `Render` orchestration: handle the metadata-only branches first (AC-11) \u2014 emit `header + \"\\nno history for this file\\n\"` when `m.TotalCommits == 0`, or `header + \"\\ninsufficient history\\n\"` when `m.Warning == \"insufficient history\"`. Otherwise compute normalization (`norm[i] = rf.Score / rf.RelatedFiles[0].Score`), pre-render every row tagged with `(d int, score float64)`, then run AC-6 truncation: if `opts.All` skip; else iteratively drop the next victim by sort key `(d ascending, score ascending)` while `approxTokens(header + emitted_rows + composeDisclosure(hidden)) > effectiveBudget` (where `effectiveBudget = opts.Budget; if effectiveBudget <= 0 { effectiveBudget = defaultBudget }`). Compose disclosure per AC-7. Verify: `cd auto-search && go build ./internal/cochange/...` passes.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "a36333d1-05",
+    "file": "plan.md",
+    "title": "Scenario fixture helper cannot be wired as described",
+    "priority": "p1",
+    "review": "I checked `auto-search/internal/cochange/fixturegen/main.go`: it is `package main`, so `render_e2e_test.go` cannot import an exported `LoadScenario` from it (\"program, not an importable package\"). The existing structs are named `CommitFixture`, `CommitFileFixture`, `GitRepositoryFixture`, and `GitRefFixture`, not `CommitRow` / `CommitFileRow` / `GitRepoRow`, and `etlscan.DiscoverDatasets` looks for `<inputRoot>/<dataset>/*.parquet` while this step says to write `t.TempDir()/git/<dataset>/<dataset>.parquet`. Step 5.2 also names nonexistent `etlscan.ReadCommits` / `ReadCommitFiles` functions; the current readers are `ReadCommitsSlim` and `ReadCommitFilesSlim`. As written, Phase 5 will either fail to compile or produce a temp root that `cochange.Run(... InputRoot: rootDir)` cannot discover. Move reusable scenario-writing code into an importable package/test helper and write the same dataset layout as the checked-in snapshot fixture.",
+    "anchor": "- [ ] Step 5.2: Define the scenario JSON schema (concretely, in a doc comment at the top of the new helper): flat object with `repo_id`, `origin_remote`, and arrays of `commits` (`{sha, author_name, author_email, author_date_iso, subject, files: [{path, change_type, old_path?}]}`), `refs` (`{ref_name, ref_type, commit_sha, is_default}`). The helper expands `files` into `commit_files` rows and computes derived fields (`commit.files_changed = len(files)`, `commit_files.commit_id = <repoID>-<sha>`, dates \u2192 unix ms, etc.). Verify by writing a tiny inline test that round-trips a 2-commit scenario and reads back via `etlscan.ReadCommits`/`ReadCommitFiles` to confirm row counts match.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "a36333d1-06",
+    "file": "plan.md",
+    "title": "Scenario distance labels do not match AC-3",
+    "priority": "p2",
+    "review": "AC-3 defines distance between directories. For seed `src/hot.go`, a row under `src/other/*` has row dir `src/other` and seed dir `src`, so the distance is one up and zero down = `d1`, not `d2`; a row under `pkg/util/*` is `d3`, not `d4`. If tests assert the d-values stated here, they will fail against the planned `treeDistance` implementation. Adjust the fixture paths to produce the intended distances or update the expected labels.",
+    "anchor": "- [ ] Step 5.3: Author `auto-search/internal/cochange/testdata/scenarios/hot_file.json` \u2014 one seed file (`src/hot.go`) co-changing with 30+ other files. Mix: 20 same-dir test/sibling files (will be d0), 8 cross-dir under `src/other/*` (d2), 4 deep under `pkg/util/*` (d4). Vary `co_commits` per pair from 3 to 15. Include 3-5 \"noise\" commits with `files_changed >= 20` so continuous weighting matters. Verify: `cd auto-search && go test ./internal/cochange/ -run TestScenario_LoadAndRender_hot_file` passes (test added in Step 5.5).",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "a36333d1-07",
+    "file": "plan.md",
+    "title": "AC-15 requires a CLI hot-file scenario test",
+    "priority": "p2",
+    "review": "AC-15 says the CLI runs against `hot_file.json` with default flags, with `--all`, and with `--json` for the text-vs-JSON size comparison. The plan puts the hot-file checks in `internal/cochange/render_e2e_test.go` after `cochange.Run -> Render`, then marks the CLI-level scenario test optional. That misses the default `--budget` flag value and CLI dispatch path AC-15 is explicitly trying to bound. Make at least the AC-15 hot-file budget / `--all` / `--json` checks exercise `runCLI` or the compiled command against the scenario tempdir.",
+    "anchor": "- [ ] Step 5.7: Optional CLI-level e2e \u2014 extend one cochange_integration_test case to point `--input` at a scenario tempdir (proves the full binary path works against the synthetic fixture, not just the in-process engine). Verify: passes.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "011@019e82de",
+  "anchored": 1.0,
+  "est_tokens": 15982
+ },
+ {
+  "session": "019e83cd-9dab-74a0-85a3-04b9135883bf",
+  "started": "2026-06-01T15:29:11.096Z",
+  "task": "012-structured-tool-output",
+  "repo_sha": "f1171cad975e5b3d1e8a6ee06c6fdd156aeb1c7f",
+  "task_dir_at_sha": false,
+  "docs": {
+   "solution.md": 14822,
+   "requirements.md": 12782
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "135883bf-01",
+    "file": "requirements.md",
+    "title": "Planning docs are incomplete",
+    "priority": "p1",
+    "review": "This task folder currently contains only `requirements.md` and `solution.md`; `context.md` and `plan.md` are absent. The review workflow expects all four planning docs, and without `plan.md` there is no executable phase sequence, command list, or success-criteria mapping for AC-1 through AC-11. Add the missing docs before implementation starts.",
+    "anchor": "# Task 012: Structured Tool Output",
+    "anchor_found": true,
+    "disposition": "rejected"
+   },
+   {
+    "id": "135883bf-02",
+    "file": "requirements.md",
+    "title": "AC-1 requires rows the solution will not populate",
+    "priority": "p1",
+    "review": "AC-1, AC-3, and AC-11 require `tool_use_result_json` on assistant `tool_use` rows, but `solution.md` says only `role=tool` rows are populated because live JSONL carries `toolUseResult` on `type:\"user\"` tool-result lines. I verified sampled `toolUseResult` lines under `/home/vscode/.claude/projects/-home-vscode-src-auto-stack/` are `type:\"user\"` lines. Resolve by either changing the acceptance/test expectations to tool-result rows only, or explicitly requiring copy-back onto the assistant row.",
+    "anchor": "- Then: the raw envelope is preserved as a single JSON-text column on the corresponding row of the messages parquet (column name `tool_use_result_json`, type `STRING`, nullable). The column is populated for every line that carries the envelope (assistant tool_use rows and tool result rows produced by deferred tools), and is null for lines that do not carry it. The stored bytes are byte-for-byte the JSON found in the JSONL \u2014 no re-marshaling, no key reordering, no field whitelisting.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "135883bf-03",
+    "file": "requirements.md",
+    "title": "Old partition detection is not designed",
+    "priority": "p1",
+    "review": "AC-2 requires old-schema partitions to be detected and visibly reported by `autoetl run`, but the solution only bumps `model.SchemaVersion` and updates docs. Current session output skips existing historical partitions silently in `auto-etl/internal/writer/writer.go:20,33-35,50-52` unless `--full` removes the output directory in `auto-etl/cmd/run.go:73-78`, so a normal run after this schema bump can leave old partitions in place with no report. Add an explicit scan/report step or remove this acceptance requirement.",
+    "anchor": "- Then: `SchemaVersion` is incremented (current value is 2; pick the next clean value, accounting for the dangling 3\u21924 attempt on abandoned `improve/duration-tooling/*` branches \u2014 see `docs/research/askuserquestion-analytics.md`). The reference doc `auto-etl/docs/reference/normalized-schema.md` (or its current equivalent) is updated to describe `tool_use_result_json` and the bump. No silent compatibility shim \u2014 partitions written under the old schema are detected and reported by `autoetl run` (warning or info, but visible).",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "135883bf-04",
+    "file": "requirements.md",
+    "title": "Research doc is omitted from closeout scope",
+    "priority": "p2",
+    "review": "AC-10 names `docs/research/askuserquestion-analytics.md` as a doc containing regex workaround examples, but `solution.md` lists only `auto-etl/docs/reference/normalized-schema.md`, `auto-etl/docs/claude-message-types-and-etl-mapping.md`, and `docs/better-questions.md` for documentation updates. Add the research doc to the solution/files/test coverage, or change AC-10 to state that the research report remains historical.",
+    "anchor": "- Then: those docs are updated to (a) describe the new column and its shape, (b) replace the regex-over-prose query examples for Q5 / per-question notes with `json_extract` examples against `tool_use_result_json`, (c) leave Q1\u2013Q4 query examples unchanged where they already use the existing `tool_input` JSON. The DuckDB cookbook (planned as a separate doc in `auto-etl/docs/`) is out of scope for this task but the underlying queries must work against the new column.",
+    "anchor_found": true,
+    "disposition": "absent"
+   },
+   {
+    "id": "135883bf-05",
+    "file": "solution.md",
+    "title": "MessageHit deferral does not satisfy AC-6",
+    "priority": "p1",
+    "review": "`requirements.md` AC-6 explicitly requires `MessageHit` to gain the parsed envelope and points to `auto-search/internal/search/messages.go:14-25,245-247,283-298`; the requirements Out of Scope excludes `MessageHit` carrying `tool_name`, not `toolUseResult`. This solution defers all `MessageHit` projection changes, so search-hit JSON would not meet the accepted surface. Either revise AC-6 to remove search hits, or add the MessageHit/SELECT/construction/test work here.",
+    "anchor": "The change adds **one** new raw JSON column to the parquet messages dataset, mirrors it in the SQLite index, and surfaces it through one CLI command. No FTS, no typed AUQ columns, no `MessageHit` projection changes (deferred to a future Phase-A task per the requirements' Out of Scope list).",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "135883bf-06",
+    "file": "solution.md",
+    "title": "CLI surface conflicts with requirements",
+    "priority": "p2",
+    "review": "The requirements and AC-11(d) say `message get` emits JSON-mode output with `toolUseResult`, while the existing contract says `message get` returns full raw text (`auto-search/internal/cli/message.go:48-50`, `auto-search/docs/requirements.md:432-438`) and JSON metadata belongs to `message describe`. The solution's `message describe` target is probably the cleaner fit, but the requirements/test rows must be updated to match or implementation will fail the stated ACs.",
+    "anchor": "6. **`message describe`** \u2014 add `\"toolUseResult\": <parsed JSON value>` to the JSON output map at `auto-search/internal/cli/message.go:107-125`. When the column is non-empty, parse it via `json.RawMessage` and let `encoding/json` re-emit it as structured JSON (not as a quoted string). When empty, omit the key entirely.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "135883bf-07",
+    "file": "solution.md",
+    "title": "Backfill step is not executable as written",
+    "priority": "p2",
+    "review": "`autosearch index --rebuild` is not a supported flag in `auto-search/internal/cli/index.go`; the command only exposes `--name`, `--input`, and `--key`, and a schema-version mismatch triggers a full rebuild through plain `autosearch index`. This step also says AC-3/AC-4 are verified post-merge, while `requirements.md` marks live `autoetl run --full` on this machine as acceptance. Decide whether the implementer must run the live backfill before closing, and replace the nonexistent command.",
+    "anchor": "7. **Backfill** \u2014 operator step after the PR merges: run `autoetl run --full` against `~/.claude/projects` and then `autosearch index --rebuild` against `~/.auto/etl/output`. The week=11 partitions and any other drifted partitions get reprocessed under the new schema as a side effect. The PR itself does not run this; AC-3 / AC-4 are verified post-merge against the live corpus.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "135883bf-08",
+    "file": "solution.md",
+    "title": "Documentation list misses a required doc",
+    "priority": "p2",
+    "review": "`requirements.md` AC-10 includes `docs/research/askuserquestion-analytics.md` because it contains the regex workaround examples that this task supersedes. The solution's documentation step and Files list omit that file, so the doc closeout is incomplete unless AC-10 is revised to keep the research report immutable.",
+    "anchor": "8. **Documentation** \u2014 update three docs: the normalized-schema reference, the claude-message-types-and-etl-mapping doc, and `docs/better-questions.md`.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "135883bf-09",
+    "file": "solution.md",
+    "title": "Nullability contract is unresolved",
+    "priority": "p2",
+    "review": "AC-1 specifies a nullable parquet column that is null for lines without an envelope, but this outline uses a plain Go `string`, and the SQLite DDL below uses `TEXT NOT NULL DEFAULT ''`. Existing optional message fields often use empty strings, so that may be the right local pattern, but the AC/test expectations must be changed to empty-string/omitted-output semantics or the implementation must use nullable representations consistently.",
+    "anchor": "```",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "012@019e83cd",
+  "anchored": 1.0,
+  "est_tokens": 6901
+ },
+ {
+  "session": "019eb75a-0635-7fc3-a195-11ee12522d68",
+  "started": "2026-06-11T15:43:10.916Z",
+  "task": "020-auto-hooks-install",
+  "repo_sha": "ebfbc3bac1874eb60961b82a6e27fccb1c36f1e1",
+  "task_dir_at_sha": false,
+  "docs": {
+   "plan.md": 7033,
+   "requirements.md": 5570,
+   "context.md": 3810,
+   "solution.md": 6606
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "12522d68-01",
+    "file": "requirements.md",
+    "title": "\"Every supported hook event\" is unsafe and inconsistent with the plan",
+    "priority": "p1",
+    "review": "I checked the current Claude hook docs at https://code.claude.com/docs/en/hooks. The event surface is much larger than the 9-event Claude list in solution.md/plan.md: it includes PermissionRequest, PostToolUseFailure, PostToolBatch, PermissionDenied, SubagentStart, TaskCreated, TaskCompleted, StopFailure, ConfigChange, CwdChanged, FileChanged, WorktreeCreate, WorktreeRemove, PostCompact, Elicitation, ElicitationResult, and others. Some are not passive telemetry events: WorktreeCreate replaces Claude's default worktree creation and command hooks must print the created worktree path. Installing fire-and-forget `auto hooks fire --agent claude` there could break worktree sessions. Please either define a telemetry-safe supported-event allowlist in the requirements and change AC-1/AC-4 wording, or extend `auto hooks fire` with event-specific output semantics before installing active-control events.",
+    "anchor": "**every** supported hook event, for **both** Claude Code and Codex.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "12522d68-02",
+    "file": "requirements.md",
+    "title": "Codex project hooks require trust before they run",
+    "priority": "p2",
+    "review": "The current Codex hook docs at https://developers.openai.com/codex/hooks say project-local hooks load only when the project `.codex/` layer is trusted, and non-managed command hooks are skipped until reviewed/trusted via `/hooks`. The goals and AC-5 imply install alone makes Codex fire `auto hooks fire`, but writing `.codex/hooks.json` may only create a pending hook. Add this as an explicit post-install summary/remediation and acceptance step, or narrow AC-5 to direct command simulation instead of actual Codex firing.",
+    "anchor": "shape as Claude, expressed in JSON (`hooks.json`) or TOML (`config.toml`).",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "12522d68-03",
+    "file": "solution.md",
+    "title": "Typed hook structs will clobber valid existing hook fields",
+    "priority": "p1",
+    "review": "The top-level raw map preserves keys like `env`, but this design then unmarshals `\"hooks\"` into `map[string][]hookGroup` with handlers containing only `type` and `command`. Both current hook schemas allow additional fields on existing handlers/groups: Claude command hooks can use `args`, `timeout`, `statusMessage`, `if`, `async`, and `shell`; Codex examples include `statusMessage`, `timeout`, and `commandWindows`. Re-marshaling the typed `hooks` map would drop those fields and violate AC-2's requirement that existing hook entries are preserved. Use raw-preserving structs/maps for groups and handlers, or manipulate the hook tree as `map[string]json.RawMessage`/generic JSON so unknown fields survive; add a test seeded with at least `statusMessage`, `timeout`, and `args`/`if`.",
+    "anchor": "match all). Re-marshal `hooks` back into the raw map and write the whole map.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "12522d68-04",
+    "file": "plan.md",
+    "title": "AC-5 test bypasses the installed command string",
+    "priority": "p2",
+    "review": "AC-5 requires proving the configured bare command `auto hooks fire --agent claude` resolves to the `auto` binary. Step 3.4 runs `./bin/auto hooks fire...` directly, so it would pass even when `auto` is not on PATH and the installed hook command would fail. Verify the command from the config itself, for example build `./bin/auto`, set `PATH=\"$(pwd)/bin:$PATH\"` or otherwise ensure `command -v auto` is the expected binary, then pipe the sample payload through `sh -c 'auto hooks fire --agent claude'` or through the exact JSON `command` value.",
+    "anchor": "- [ ] Step 3.4: Simulate a fired hook end-to-end: `echo '{\"hook_event_name\":\"PostToolUse\",\"cwd\":\"'$(pwd)'\",\"tool_name\":\"Edit\"}' | ./bin/auto hooks fire --agent claude` \u2014 verify exit 0 (UI may be down; fire is fire-and-forget).",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "020@019eb75a",
+  "anchored": 1.0,
+  "est_tokens": 5754
+ },
+ {
+  "session": "019edcde-a53b-7af1-99a1-b4a476f46582",
+  "started": "2026-06-18T22:33:59.362Z",
+  "task": "028-bus-event-host-field",
+  "repo_sha": "e2708f26f166ae99bc956610061ce68375f7cc46",
+  "task_dir_at_sha": false,
+  "docs": {
+   "plan.html": 21257,
+   "context.md": 5156
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "76f46582-01",
+    "file": "plan.html",
+    "title": "Prompt requirement is not implemented by the plan",
+    "priority": "p1",
+    "review": "The goal requires `auto init` to prompt for `hostId`, but the file list and Phase 1 only modify `auto-shared/config/host.go`. I checked `auto-cli/cmd/auto/initcmd.go:30` and `auto-watch/internal/cli/init.go:25`: both commands call `EnsureHost()`/`EnsureHostFile()` silently. As written, the task can generate and validate a default, but it will not add a prompt or tests for the interactive/user-chosen path. Add explicit init-command steps/tests or narrow the requirement to noninteractive default generation.",
+    "anchor": "goals",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "76f46582-02",
+    "file": "plan.html",
+    "title": "Doctor command name and remediation conflict",
+    "priority": "p2",
+    "review": "This goal says `auto doctor` should warn with remediation `run auto init`, while AC-6 and Phase 3 implement `auto watch doctor` with remediation `run auto watch init`. I checked `auto-cli/cmd/auto/main.go:39-53`: the root command has no top-level `doctor` subcommand today. Resolve the command/remediation wording so the executor implements and verifies the intended CLI surface.",
+    "anchor": "goals",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "76f46582-03",
+    "file": "plan.html",
+    "title": "AC-3 points at the wrong test package",
+    "priority": "p2",
+    "review": "`buildBusEvent()` is in `auto-cli/cmd/auto/hookscmd.go:151`, with existing coverage in `auto-cli/cmd/auto/hookscmd_test.go`; `auto-shared/bus/event_test.go` cannot call that unexported function. The AC and Phase 2 should add or extend a hookscmd test that asserts `ev.Host` is populated, instead of relying only on shared bus tests/builds.",
+    "anchor": "AC-3",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "76f46582-04",
+    "file": "plan.html",
+    "title": "AC-6 does not cover invalid hostId",
+    "priority": "p2",
+    "review": "The goals and open questions require the doctor check to reject a `hostId` that fails `^[a-z0-9][a-z0-9._-]*$`, and Phase 3 lists an invalid-format test. AC-6 only specifies missing and valid files. Add an acceptance case for an existing `host.json` with an invalid `hostId` so the format requirement is traceable.",
+    "anchor": "AC-6",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "76f46582-05",
+    "file": "context.md",
+    "title": "Context contradicts the accepted Host population approach",
+    "priority": "p2",
+    "review": "This pattern says `Host` should be assigned after `NewEvent()`, and the key-file notes above say `hookscmd.go` and `auto-ui/internal/cli/emit.go` must attach `Host`. That conflicts with `plan.html`'s accepted decision `dec-auto-populate` and Phase 2, which say `NewEvent()` will populate `Host` and those callers need no code changes. Please make the context match the selected approach so the executor is not given opposite instructions.",
+    "anchor": "- **Provenance attachment pattern**: `NewEvent()` creates the envelope, then callers set `ev.Field = value` for each provenance field. `Host` follows the same post-construction assignment.",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "028@019edcde",
+  "anchored": 1.0,
+  "est_tokens": 6603
+ },
+ {
+  "session": "019f0a11-9336-7d72-b58a-73a3c752fc27",
+  "started": "2026-06-27T17:12:31.809Z",
+  "task": "045-auto-ui-event-aggregation",
+  "repo_sha": "cd331812a01ba9ed81511bfe044fc032119db597",
+  "task_dir_at_sha": false,
+  "docs": {
+   "plan.html": 31252,
+   "context.md": 8223
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "c752fc27-01",
+    "file": "plan.html",
+    "title": "Current SPA does not filter by host",
+    "priority": "p2",
+    "review": "I checked `auto-ui/web/static/store.js:23-32` and `auto-ui/web/static/docevents.js:20-26`: selection has no host dimension and `matchesDoc` compares only project, path, and worktree. The goals say the existing SPA filters by project and host while events carry Host; that is not true until Task 9. If T8 intentionally broadcasts all hosts before host-aware SPA state lands, the requirement should say remote Events are delivered to WS with Host intact but host-aware filtering and rendering remain Task 9, and tests should avoid relying on existing host filtering.",
+    "anchor": "goals",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "c752fc27-02",
+    "file": "plan.html",
+    "title": "ID dedup misses separately derived doc.changed events",
+    "priority": "p1",
+    "review": "I checked `auto-shared/bus/derive.go:46,76-78` and `auto-watch/internal/rpcserver/ingest.go:84-90`: both auto-ui's local `/api/rpc` path and autowatch derive `doc.changed` by calling `bus.DeriveDocChanged`, whose `newDerived` calls `NewEvent` and assigns a fresh id. During the T8-to-T10 dual-post window, id-only dedup can drop the duplicate raw `agent.tool.post`, but the two derived `doc.changed` Events will have different ids and both reach the browser. AC-4 and AC-5 need either a deterministic derived id or semantic dedup strategy, or an explicit statement that duplicate derived invalidations are accepted in the transition window.",
+    "anchor": "AC-4",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "c752fc27-03",
+    "file": "plan.html",
+    "title": "Relay-degraded backend will not retry subscribe",
+    "priority": "p1",
+    "review": "I checked `auto-ui/internal/backend/manager.go:158-162`: `Reconcile` queues a dial only when a conn is missing or `connected` is false. The plan says a subscribe failure leaves RPC proxying usable, sets `relayDegraded`, and is retried on the next reconcile tick; with `connected=true`, no reconnect or subscribe retry is attempted. Phase 2 also calls `peer.Call(ctx, \"bus.subscribe\", nil)` with the long-lived manager context; unlike `daemon.status` at `manager.go:220-222`, no timeout is specified, so a backend that never replies can wedge `Reconcile`'s wait group. Add an explicit bounded retry path for relay-degraded conns, for example retry subscribe on connected degraded conns or close and reconnect deliberately, and make the subscribe call deadline-bounded.",
+    "anchor": "AC-6",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "c752fc27-04",
+    "file": "plan.html",
+    "title": "Doctor cannot read Manager.Health today",
+    "priority": "p2",
+    "review": "I checked `auto-ui/internal/cli/doctor.go:143-162`: doctor performs one-shot `verifyBackend` probes and never constructs or connects to the live `BackendManager`, so a runtime `RelayDegraded` field on `Manager.Health()` is not visible to `auto ui doctor`. Either change Phase 4 to have doctor actively probe `bus.subscribe` during `verifyBackend`, add a real server health endpoint/source, or narrow AC-6 and AC-8 to `Health()` only.",
+    "anchor": "auto-ui/internal/cli/doctor.go",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "c752fc27-05",
+    "file": "plan.html",
+    "title": "SetEventSink needs synchronized access",
+    "priority": "p1",
+    "review": "I checked the current `Manager` shape in `auto-ui/internal/backend/manager.go:68-74`: `m.mu` protects `conns`, and there is no callback field yet. D-1 says `server.New` sets the sink after `mgr.Run` starts and `onNotify` reads it lazily per notification. If this is implemented as a plain `onEvent func(bus.Event)` plus setter, the `SetEventSink` write can race the RPC read-loop read, and the planned `go test -race` coverage should catch it. Specify an `atomic.Value` or mutex-protected sink and copy the callback before invoking it, so the callback itself does not run under `m.mu`.",
+    "anchor": "D-1",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "045@019f0a11",
+  "anchored": 1.0,
+  "est_tokens": 9868
+ },
+ {
+  "session": "019f0d9c-48e8-7cd3-8952-5f198ee38cc3",
+  "started": "2026-06-28T09:42:53.938Z",
+  "task": "048-auto-skill-property-tests",
+  "repo_sha": "e607410722ee8dff2f49fc37544e8f9f5d0bcd13",
+  "task_dir_at_sha": false,
+  "docs": {
+   "context.md": 3206,
+   "plan.html": 25610
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "8ee38cc3-01",
+    "file": "plan.html",
+    "title": "T4 rejects valid file URLs",
+    "priority": "p1",
+    "review": "The planned T4 assertion is false for current transport semantics. `CanonicalizeURL(\"file:///tmp/my-repo\")` succeeds and returns a `file:///...` canonical URL with cache host `_local` (covered by the existing `TestCanonicalizeURL/file URL` case), but `url.Parse(\"file:///tmp/my-repo\")` has an empty Host by design. Phase 2 step 4 requires a non-empty host for every successful canonicalization, so the property will fail on a valid generated file URL. Narrow T4 to non-file schemes or make the host/path assertion scheme-specific.",
+    "anchor": "AC-2",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "8ee38cc3-02",
+    "file": "plan.html",
+    "title": "Manifest round-trip is untraced",
+    "priority": "p2",
+    "review": "The Requirements goal promises round-trip guarantees for all three schema files: `lock.json`, `skills.yaml`, and `manifest.json`. `context.md` also lists `auto-skill/internal/skill/manifest.go` with `ParseManifest`, but AC-3 only traces S1-S5: lock round-trip, skills.yaml round-trip, `ValidateLock`, version spec boundaries, and lock validation idempotence. No AC, phase, or property exercises `ParseManifest(json.Marshal(m))`; add a manifest round-trip property and trace it, or narrow the stated goal.",
+    "anchor": "AC-3",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "8ee38cc3-03",
+    "file": "plan.html",
+    "title": "SkillsYAML needs normalized equality",
+    "priority": "p2",
+    "review": "S2 says `ParseSkillsYAML(yaml.Marshal(cfg)) == cfg`, but `SkillsYAML` contains `ReplacementMap map[string]yaml.Node` with `omitempty` on the replacement fields. A marshal/parse cycle can legitimately normalize absent vs empty maps and can populate YAML node metadata/style differently from generated nodes even when the schema meaning is identical. A literal struct/deep-equality assertion can fail for a correct round-trip. Define a semantic comparator, for example normalizing nil/empty replacement maps and comparing only YAML node Kind/Tag/Value/Content, or compare a second parse/marshal canonical form.",
+    "anchor": "AC-3",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "8ee38cc3-04",
+    "file": "plan.html",
+    "title": "go list -m cannot prove runtime absence",
+    "priority": "p1",
+    "review": "AC-6 uses `go list -m -json all` to inspect the compiled binary's module graph, but that command reports the module graph from `go.mod`, not the package import graph of `./cmd/autoskill`. Once `pgregory.net/rapid` is added for `_test.go` files, it can still appear in `go list -m all` even when it is absent from the built binary. Use an import/dependency check such as `go list -deps -f '{{with .Module}}{{.Path}}{{end}}' ./cmd/autoskill` and assert `pgregory.net/rapid` is absent, while `go test` proves the test dependency is available.",
+    "anchor": "AC-6",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "048@019f0d9c",
+  "anchored": 1.0,
+  "est_tokens": 7204
+ },
+ {
+  "session": "019f0db2-0d15-7f02-8082-0f67ed34c4fe",
+  "started": "2026-06-28T10:06:40.416Z",
+  "task": "049-reflect-audit-lineage-lint",
+  "repo_sha": "880a6b88f82ef60245aa915b3fd2aece59d7bb69",
+  "task_dir_at_sha": false,
+  "docs": {
+   "context.md": 8797,
+   "plan.html": 38986
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "ed34c4fe-01",
+    "file": "plan.html",
+    "title": "Backward-compat fold test is assigned to the wrong package",
+    "priority": "p2",
+    "review": "AC-7 and Phase 5 put the fold-identically assertion in `internal/events/model_test.go`, but that file is currently `package events` and `internal/rules/projection.go` imports `internal/events` (`auto-reflect/internal/events/model_test.go:1`, `auto-reflect/internal/rules/projection.go:8`). A same-package events test cannot import `rules` to fold a Playbook without an import cycle. The existing golden fold lives in `internal/rules/projection_test.go`, so the plan should either move the backward-compat fold assertion there or explicitly add an external `events_test` package test that imports both packages.",
+    "anchor": "AC-7",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "ed34c4fe-02",
+    "file": "plan.html",
+    "title": "task_id has no validation contract",
+    "priority": "p2",
+    "review": "AC-8 requires malformed `task_id` to produce a structured `ValidationError`, but the schema section only says `ObservationPayload.TaskID string` and the example uses `049-reflect-audit-lineage-lint`; no accepted regex or normalization rule is defined. Without a concrete format, implementers and tests cannot distinguish malformed from merely unfamiliar task identifiers. Please specify the `task_id` grammar, for example whether it must be a task-folder id like `^[0-9]{3}-[a-z0-9]+(?:-[a-z0-9]+)*$`, and route that validation through `observations.Input.Validate()` / CLI tests.",
+    "anchor": "AC-8",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "ed34c4fe-03",
+    "file": "plan.html",
+    "title": "Consolidate op validation is planned in the wrong layer",
+    "priority": "p1",
+    "review": "The plan says `ConsolidationPayload.Op += \"split\"` is accepted by `Validate()` and Phase 5 says `events/model_test.go` should reject unknown ops, but `events.Validate()` only validates the event envelope and explicitly leaves payload rules to owning packages (`auto-reflect/internal/events/model.go:217-220`). Today `consolidate.ParseDocument()` only rejects unknown JSON fields and empty deltas (`auto-reflect/internal/consolidate/consolidate.go:66-78`), while `internal/cli/consolidate.go` treats missing or unknown ops as skipped deltas with an exit-0 result (`auto-reflect/internal/cli/consolidate.go:155-168`; tests document skips as normal output at `internal/cli/consolidate_integration_test.go:31-32`). That means AC-8's non-zero `ValidationError` for an unknown consolidate op will not be implemented by editing `events.Validate()`. The plan needs an explicit consolidate-domain validation step, likely in `internal/consolidate`, and CLI wiring/tests that convert invalid op usage into stderr diagnostics with non-zero exit.",
+    "anchor": "schema-shapes",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "049@019f0db2",
+  "anchored": 1.0,
+  "est_tokens": 11945
+ },
+ {
+  "session": "019f14ad-f580-73a1-8da7-6a786e3bc222",
+  "started": "2026-06-29T18:39:32.744Z",
+  "task": "054-reflect-matcher-domain-boost",
+  "repo_sha": "c1c4dde1dabc784aa3195b0acc46cc992cc92f9f",
+  "task_dir_at_sha": false,
+  "docs": {
+   "context.md": 6878
+  },
+  "partial": [
+   "plan.html"
+  ],
+  "threads": [
+   {
+    "id": "6e3bc222-01",
+    "file": "plan.html",
+    "title": "Baseline freeze is contradicted by the goals and affected docs",
+    "priority": "p2",
+    "review": "D-1 says `baseline.py` is frozen as the v1 hard-gate system of record, and the file-change list omits `baseline.py`, but this Goals bullet says to update `baseline.py` / the conformance reference so it pins against the new matcher. I checked the current files: `baseline.py` still mirrors `match.go`, while `README.md:50-52`, `conformance/run_conformance.py:1-6`, `pyproject.toml:19`, and `src/retrieval_eval/__init__.py:5-6` all describe baseline.py as lockstep with the shipped Go matcher. Please make the goal unambiguous (\"leave baseline.py unchanged; pin Go against variants[SHIPPED]\") and add the stale conformance docs/runner messages to the file-change plan so D-1 is not accidentally violated.",
+    "anchor": "goals",
+    "anchor_found": false,
+    "disposition": "resolved"
+   },
+   {
+    "id": "6e3bc222-02",
+    "file": "plan.html",
+    "title": "Acceptance criteria have no phase or test traceability",
+    "priority": "p1",
+    "review": "All eight AC cards currently have `phases=\"\" tests=\"\"`. For HTML task docs the review contract requires each `<pd-ac>` to carry accurate phase and test chips, not placeholders. This also blocks checking that every criterion maps to an execution phase and a concrete verification command/test, especially AC-3/AC-4 where the Go unit tests and Python conformance harness are both load-bearing.",
+    "anchor": "acceptance-criteria",
+    "anchor_found": false,
+    "disposition": "resolved"
+   },
+   {
+    "id": "6e3bc222-03",
+    "file": "plan.html",
+    "title": "Plan tab is missing",
+    "priority": "p1",
+    "review": "This HTML task has Requirements, Verification, and Solution tabs only. I checked the source with `rg`: there is no `<pd-tab name=\"Plan\">`, `<pd-phase>`, or `<pd-stepper>`. Without the execution sequence, implementers do not have phase ordering, per-phase file lists, build/test commands, or success criteria, and the AC phase chips cannot be filled.",
+    "anchor": "solution-decisions",
+    "anchor_found": false,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "054@019f14ad",
+  "anchored": 0.0,
+  "est_tokens": 1719
+ },
+ {
+  "session": "019f1520-d5c7-71f3-8368-5078266f0c90",
+  "started": "2026-06-29T20:45:01.281Z",
+  "task": "055-autowatch-daemon-hardening",
+  "repo_sha": "75d248b70185428b27e08c1f0ea1d6a90aac5a36",
+  "task_dir_at_sha": false,
+  "docs": {
+   "context.md": 3015,
+   "plan.html": 22518
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "266f0c90-01",
+    "file": "plan.html",
+    "title": "Backoff formula is off by one",
+    "priority": "p2",
+    "review": "AC-5 and the open questions describe a base sequence of 1 min, 2 min, 4 min, etc., but Phase 3 later specifies `min(1min * 2^failures, 64min)`. Once `Reap()` increments `consecutiveFailures` to 1, that formula starts at 2 minutes, not 1. Please align the formula and the test expectation, likely `base * 2^(failures-1)` for failures >= 1.",
+    "anchor": "AC-5",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "266f0c90-02",
+    "file": "plan.html",
+    "title": "Run pruning order is inconsistent",
+    "priority": "p2",
+    "review": "Fix 3 says `Clean()` removes run directories first and then deletes DB rows, but Phase 2 defines `PruneTerminalRunsOlderThan` as a `DELETE FROM runs ...` method that returns deleted `RunRecord`s, and then has `Clean()` call `os.RemoveAll` after that. If directory removal fails after the row is deleted, AC-3 loses the cleanup target and cannot retry. Please specify a safe order/API, for example select candidates, remove directories, then delete rows that were successfully cleaned.",
+    "anchor": "approach",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "266f0c90-03",
+    "file": "plan.html",
+    "title": "Retention flag is not traced to files or tests",
+    "priority": "p2",
+    "review": "D-1 and Phase 2 require wiring `--retention-days` through `autowatch start`, but the Solution file list and Phase 2 `files` attribute omit `auto-watch/internal/cli/ops.go` and any CLI test. The current start command defines its flags in `auto-watch/internal/cli/ops.go` lines 34-222, so an implementer following the traceability chips can miss the configurability part of AC-2/AC-3. Please add the CLI file and a small flag-wiring verification, or explicitly make retention non-configurable in this task.",
+    "anchor": "D-1",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "266f0c90-04",
+    "file": "plan.html",
+    "title": "Backoff omits file_created Triggers",
+    "priority": "p1",
+    "review": "D-2 says all Triggers that would launch the same TaskDef are suppressed, but the approach and Phase 3 only add the backoff check in `evaluateTrigger()`. The current code has a separate `evaluateFileCreatedTrigger()` dispatch path at `auto-watch/internal/daemon/daemon.go` lines 645-825 that also launches TaskDefs, so implementing the plan as written leaves `file_created` Triggers outside the accepted `projectID:taskID` backoff contract. Please either add the same check to both dispatch paths or narrow D-2/AC-5 to cron Triggers only.",
+    "anchor": "D-2",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "055@019f1520",
+  "anchored": 1.0,
+  "est_tokens": 6383
+ },
+ {
+  "session": "019f51f9-8a3b-73b0-8042-3f542e7aafb7",
+  "started": "2026-07-11T16:18:56.198Z",
+  "task": "060-auto-skill-file-ref-defaults",
+  "repo_sha": "c44c72cf37366f545490a8c210766649a2bd3e88",
+  "task_dir_at_sha": false,
+  "docs": {
+   "plan.html": 13177
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "2e7aafb7-01",
+    "file": "plan.html",
+    "title": "Shared replacements need root semantics too",
+    "priority": "p2",
+    "review": "The origin-root rule names consumer-side `skills.yaml` `replacements.<var>`, but the current config has two consumer-written replacement origins: `shared.replacements` and `skills.<skill>.replacements` (`auto-skill/internal/sync/process.go` merges both in `replacementValues`). Please make the requirement explicit that shared file-ref replacements also default to the project root, and include shared-vs-skill precedence in the origin/root tests.",
+    "anchor": "goals",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "2e7aafb7-02",
+    "file": "plan.html",
+    "title": "Author-side file-ref defaults need a lint validation surface",
+    "priority": "p2",
+    "review": "The requirement says unknown `root:` values are hard validation errors via shared `validate()`, but the existing shared validator only covers `.auto/skills/skills.yaml` (`ValidateSkillsYAML` in `auto-skill/internal/skill/skillsyaml.go`). Author-side `customize.<var>.default` is parsed from `SKILL.md` by `render.ParseCustomize`, and `auto skill lint` currently reads only name/description/body/link rules from frontmatter. Please state that malformed file-ref defaults, invalid `root:`, and missing bundled default files must be caught by an author-facing validation path such as `auto skill lint`, not only later during consumer sync.",
+    "anchor": "goals",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "2e7aafb7-03",
+    "file": "plan.html",
+    "title": "Use the actual describe command, not inspect",
+    "priority": "p2",
+    "review": "The requirements say `auto skill list` / `inspect` and later `list` / `inspect`, but there is no user-facing `auto skill inspect` command. The read triad from task 036 is `list`, `describe <name>`, and `get`; the current CLI registers `describe <name>` in `auto-skill/internal/cli/list.go`, while `inspect` is only an internal package. Please update the requirement to target `auto skill describe` or explicitly justify adding a new command.",
+    "anchor": "self-documentation",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "2e7aafb7-04",
+    "file": "plan.html",
+    "title": "Introspection requires manifest/provenance schema work",
+    "priority": "p2",
+    "review": "The introspection requirement asks for each replacement's var name, form, root, and `content_hash`, but the current persisted/read state cannot provide that. `render.ResolvedFileRefInfo` has `Var`, but `sync.buildManifest` drops it when writing `skill.ManifestFileRef`, and `inspect.Provenance` exposes only `Replacements map[string]string` with no file-ref metadata. Please call out the manifest/provenance schema change and compatibility behavior so the implementation does not only update CLI text.",
+    "anchor": "self-documentation",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "060@019f51f9",
+  "anchored": 1.0,
+  "est_tokens": 3294
+ },
+ {
+  "session": "01a0363c-0df1-7d20-a7b0-3d10a4996426",
+  "started": "2026-08-25T00:05:00.548Z",
+  "task": "061-session-outline-navigation",
+  "repo_sha": "8f122d7e13e3e8175b5d66cd9c706d9e6d911cd8",
+  "task_dir_at_sha": false,
+  "docs": {
+   "context.md": 10465,
+   "plan.html": 34084
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "a4996426-01",
+    "file": "plan.html",
+    "title": "Output model omits required parent_session_id",
+    "priority": "p2",
+    "review": "AC-1 requires `parent_session_id`, but the proposed output shape only shows `session_id`, `is_subagent`, and `subagent_name`, and `auto-search/internal/sessionhtml/model.go:66-84` has no `ParentSessionID` field on `Node`. `indexdb.GetSessionByID` does expose it (`query_sessions.go:286-320`), so either the outline builder needs to add/source this field explicitly or AC-1 should stop requiring it.",
+    "anchor": "AC-1",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "a4996426-02",
+    "file": "plan.html",
+    "title": "Time-gap segmentation cannot be built from Node.Events as planned",
+    "priority": "p1",
+    "review": "AC-2 and Phase 2 require wall-clock time-gap boundaries, but the planned segmenter input is `[]sessionhtml.Event` and that type has no timestamp field (`auto-search/internal/sessionhtml/model.go:33-62`). The timestamp exists on `indexdb.MessageRow` and is loaded by `SessionMessages` (`query_sessions.go:323-376`), but `BuildModel` drops it when constructing events. Add timestamp propagation to `sessionhtml.Event`/`BuildModel`, or have `sessionoutline` segment from the raw message rows and only reuse `BuildModel` for child placement.",
+    "anchor": "AC-2",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "a4996426-03",
+    "file": "plan.html",
+    "title": "Breadcrumb command contradicts the expansion design",
+    "priority": "p2",
+    "review": "AC-3 says every elided region should point at `session get` or `message get`, but the Goals and Phase 3 design say collapsed outline regions expand with `auto search session outline <id> --expand <segId>`. The Solution output shape also uses the `session outline --expand` breadcrumb. Pick one exact breadcrumb contract before implementation so the CLI tests assert the same command the plan intends to emit.",
+    "anchor": "AC-3",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "a4996426-04",
+    "file": "plan.html",
+    "title": "Tool leaves lose the result Message ID needed for full fidelity",
+    "priority": "p1",
+    "review": "The proposed leaf path lists Message IDs from `Event.MID` and expands them through `GetMessageByID`, but `BuildModel` skips raw `role == \"tool\"` result rows and pairs them into the assistant tool-use event (`build.go:56-64`, `build.go:127-130`). For regular tools, `Event.MID` is set to the assistant tool-use message ID while output/error/duration come from the paired result row (`build.go:158-229`); the paired result `MessageID` is not carried. Since `message get` prints only `msg.Content` (`auto-search/internal/cli/message.go:43-49`), expanding a Bash event's `Event.MID` would return the empty tool-use content, not the full tool result. The outline model needs to retain both tool-use and tool-result Message IDs, or build leaves from `SessionMessages` instead of only `Node.Events`.",
+    "anchor": "approach",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "a4996426-05",
+    "file": "plan.html",
+    "title": "session tree alias is required but unplanned and untested",
+    "priority": "p2",
+    "review": "Goal 1 requires an alias (`session tree`), but the acceptance criteria, Solution file changes, and Phase 1 CLI wiring only mention `newSessionOutlineCmd()` and `auto search session outline`. Project CLI guidance also says to prefer one explicit command surface and avoid ambiguous aliases. Resolve this by either removing the alias from the goal or adding an explicit Cobra alias plus CLI coverage for `session tree`.",
+    "anchor": "goals",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "a4996426-06",
+    "file": "context.md",
+    "title": "Fixture helper path is ambiguous",
+    "priority": "p3",
+    "review": "I checked the repo and the fixture definitions are in `auto-search/internal/testutil/fixtures.go`, not beside the CLI integration helper. Please spell out the full path here so the executor does not look for a nonexistent `auto-search/internal/cli/fixtures.go`.",
+    "anchor": "- `setupIndexedFixtures(t)` builds a temp-HOME index from committed parquet under `testdata/etl-output/` \u2014 `cli_integration_test.go:143-160`; `fixtures.go` defines `test-session-1` (parent) + `test-session-2` (its subagent) + `test-session-3` (standalone).",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "061@01a0363c",
+  "anchored": 1.0,
+  "est_tokens": 11137
+ },
+ {
+  "session": "01a03677-9c6e-7b20-8be2-b1f719c43163",
+  "started": "2026-08-25T01:10:03.649Z",
+  "task": "062-auto-mail-walking-skeleton",
+  "repo_sha": "33217de8a901d547bd1d33549d4b7154c0c2936d",
+  "task_dir_at_sha": false,
+  "docs": {
+   "context.md": 12906,
+   "plan.html": 103979
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "19c43163-01",
+    "file": "plan.html",
+    "title": "Binding freshness conflicts with the stat-only hook path",
+    "priority": "p1",
+    "review": "D-062-2 says every hook fire refreshes `last_seen` on the matching binding row, and AC-9 treats stale versus live bindings as observable through the `bound` count. But AC-10, the end-state flow, and Phase 3 require the hook mail check to perform zero store opens and even leave `~/.auto/mail/alpha-store.db` nonexistent on a host that never ran `auto mail init`. A hook cannot update a SQLite `bindings.last_seen` row without opening or creating the store. The current hook code also only captures context and then emits hints (`auto-cli/cmd/auto/hookscmd.go:94-124`); there is no existing binding-refresh sink. Resolve this before execution: either defer `last_seen`/staleness to T3 and define T1 `bound` as current binding rows, or add an explicit refresh mechanism and acceptance coverage that still satisfies G8.",
+    "anchor": "D-062-2",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "19c43163-02",
+    "file": "plan.html",
+    "title": "Present pending-flag behavior contradicts AC-10",
+    "priority": "p1",
+    "review": "D-062-3 says an absent flag returns immediately, but \"only a present flag causes a store open\"; its consequences also say a false positive costs one store open and emits nothing. Later sections require the opposite: the Approach says \"The nudge never opens the store\", the end-state flow says the hook stats the flag with no DB open, AC-10 requires zero store opens on either path, and Phase 3 tests `HasPending` for zero opens on both paths while emitting a nudge when the flag exists. These are mutually exclusive contracts. Pick whether a present flag is authoritative enough to emit the fixed nudge, or whether the hook confirms through the store, then align D-062-3, AC-10, and Phase 3.",
+    "anchor": "D-062-3",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "19c43163-03",
+    "file": "plan.html",
+    "title": "`rootcmd` is a second exported package",
+    "priority": "p2",
+    "review": "D-062-8 says the public surface is exactly one package, `auto-mail/mail`, and that everything else stays under `internal/`. The file-change tree also adds `auto-mail/rootcmd/rootcmd.go`, and `auto-cli/cmd/auto/main.go` must import that package to mount `auto mail`, matching every existing tool's pattern. Clarify that the invariant is \"one exported domain/client API plus the required `rootcmd` mounting facade\"; otherwise an implementer could either hide `rootcmd` under `internal/` and break mounting, or write a seam guard that incorrectly treats the facade as a violation.",
+    "anchor": "D-062-8",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "19c43163-04",
+    "file": "plan.html",
+    "title": "Default `from` address is not derivable today",
+    "priority": "p1",
+    "review": "C1 omits `--from`, but the expected list payload includes `\"from\": \"auto-stack/reviewer\"`. The assumptions and Phase 2 say the fallback is derived from `<project>/<agent>` or `<projectId>/agent` via the registry. Checked `auto-shared/config/projects.go:20-31`: `ProjectRef` stores ID, Path, Remote, Name, Tools, and RegisteredAt, but no agent name. A normal `auto mail send` CLI process also does not receive the hook payload's `agent` or `session_id`, and T2 explicitly defers self-identification. Define the T1 source of `from` before implementation: require `--from` in C1/harness, use a documented env var, use a literal fallback such as `<project>/agent`, or add a subscribe-before-send identity path, then cover that exact behavior in AC-2.",
+    "anchor": "AC-2",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "19c43163-05",
+    "file": "plan.html",
+    "title": "Cursor flag spelling is inconsistent",
+    "priority": "p2",
+    "review": "AC-4 says the opt-out cursor case is created with `--from now`, but the command surface, file-change tree, and Phase 4 all use `--from-now`. Cobra will only accept `--from now` if a separate `--from` flag is implemented, which the plan does not list. Pick one spelling and make the acceptance criterion, CLI examples, and tests agree; if the intended surface is the flat boolean flag, AC-4 should name `--from-now`.",
+    "anchor": "AC-4",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "19c43163-06",
+    "file": "plan.html",
+    "title": "Duplicate delivery-row test contradicts the delivery key",
+    "priority": "p2",
+    "review": "AC-7 says duplicate delivery handling is simulated by injecting a duplicate delivery row, but AC-4 and the schema require `deliveries` to be keyed by `(subscription_id, mail_id)`. A duplicate row for the same delivery should be rejected by the schema; a row for another subscription is broadcast fan-out, not a duplicate delivery. If the goal is to prove at-least-once/idempotent handling, simulate duplicate list output at the client/CLI boundary or use two distinct subscriptions deliberately. Do not require a persistent row shape the schema is supposed to forbid.",
+    "anchor": "AC-7",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "19c43163-07",
+    "file": "plan.html",
+    "title": "`alpha.mail.read` is omitted from the alpha event list",
+    "priority": "p2",
+    "review": "The Solution and Phase 2 define four event types, including `alpha.mail.read`, and the end-state schema says `read_at` is written in T1 so T3 has escalation history. AC-11's event-type list names only `alpha.mail.subscribed`, `alpha.mail.sent`, and `alpha.mail.acked`. If that list is treated as exhaustive, a correct read event will fail the acceptance test; if it is illustrative, the criterion is ambiguous. Include `alpha.mail.read` explicitly or state that the listed event types are examples.",
+    "anchor": "AC-11",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "19c43163-08",
+    "file": "plan.html",
+    "title": "SQLite import guard fails against existing modules",
+    "priority": "p1",
+    "review": "AC-12 says a repo-wide guard should fail on any `modernc.org/sqlite` import outside `auto-mail/internal/mail`; Phase 5 says outside `auto-mail/internal/store`. Both versions fail against the current repo before this task starts: `auto-watch/internal/store/store.go:15`, `auto-search/internal/indexdb/schema.go:9`, and `auto-search/internal/cochange/load.go:23` already import `modernc.org/sqlite`, and `auto-watch`/`auto-search` have direct v1.53.0 requirements in their `go.mod` files. The seam guard should target direct mail-store access instead: `alpha-store.db`, `~/.auto/mail`, `sqlite3` invocations against that path, and `auto-mail/internal/store` imports from outside the allowed mail packages. Also align the allowed path with the Solution, which uses `auto-mail/internal/store`, not `auto-mail/internal/mail`.",
+    "anchor": "AC-12",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "062@01a03677",
+  "anchored": 1.0,
+  "est_tokens": 29221
+ },
+ {
+  "session": "01a03abd-66d4-7e42-8377-27a13c72263d",
+  "started": "2026-08-25T21:04:46.321Z",
+  "task": "063-auto-mail-parent-handle",
+  "repo_sha": "4d438e602fcbf2d06d4bf3e0fcefb6f6dc70b922",
+  "task_dir_at_sha": false,
+  "docs": {
+   "plan.html": 99780,
+   "context.md": 19088
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "3c72263d-01",
+    "file": "plan.html",
+    "title": "Concurrent markers do not identify which Subagent sent the Mail",
+    "priority": "p1",
+    "review": "D-063-4 correctly shows that marker races cannot produce a wrong recipient because #parent resolves from the Binding alone, but this decision still promises senderAgentType for \"which child wrote\". The CLI process has no agent_id , and the proposed CallerSender(home, binding) only reads all live markers under that Binding; when two Subagents run concurrently, a sibling's more recent PreToolUse marker can be the one selected. That would self-deliver to the right Subscription but attribute the Mail to the wrong Subagent, and AC-8's swarm case only asserts recipient equality, not sender attributes. Either define a deterministic exact self-identification mechanism, weaken the attribute contract when multiple markers are live, or add a concurrency AC/test proving the listed senderAgentType belongs to the sending Subagent.",
+    "anchor": "D-063-3",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "3c72263d-02",
+    "file": "plan.html",
+    "title": "Sender type ownership is inconsistent",
+    "priority": "p2",
+    "review": "The API section and Phase 1 put Sender / SenderKind in new auto-mail/mail/subagent.go , but this file-change row says auto-mail/mail/client.go owns those types too. I checked the 062 base: client.go currently contains only the public input/result types and sentinel errors; duplicate type definitions would not compile. Pick one file as the owner and make the File Changes, Phase 1 and API sections agree.",
+    "anchor": "auto-mail/mail/client.go",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "3c72263d-03",
+    "file": "plan.html",
+    "title": "No-agent hook path must not return before T1's outputs",
+    "priority": "p1",
+    "review": "The planned row and Phase 1 step say to return early from hookscmd.go when agent_id is empty. In the 062 base, ordinary PostToolUse payloads normally have no agent_id , and the handler still appends the hook Event, posts the bus Event, and calls emitAdditionalContext(..., mailNudge(...), matchHint(...)) ; that is how T1's in-band Mail nudge and project hints work. A command-level early return would skip shipped behavior and contradict AC-7's requirement that the nudge still emits correctly when there is Mail. The no-op needs to be inside the marker observer/helper, while the existing no-Subagent hook flow continues. The hooksagent_test.go text should also say zero marker filesystem work, not zero filesystem work for the whole hook command, because hooks.Append is deliberately a filesystem write on every valid payload.",
+    "anchor": "auto-cli/cmd/auto/hookscmd.go",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "3c72263d-04",
+    "file": "plan.html",
+    "title": "`make` is not the full verification suite",
+    "priority": "p2",
+    "review": "Phase 5 says full make (fmt, vet, lint, vulncheck, test) , and the success criteria say make clean. I checked both main and the 062 worktree Makefiles: the default target is build ; it does not run fmt/vet/lint/vulncheck/test. The plan should list the actual commands/targets, for example make fmt-check vet lint vulncheck test test-race plus the harness command, or define a top-level target before relying on make as the gate.",
+    "anchor": "success-criteria",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "063@01a03abd",
+  "anchored": 1.0,
+  "est_tokens": 29717
+ },
+ {
+  "session": "01a03ac6-223b-7d32-abd9-e864b0aeee66",
+  "started": "2026-08-25T21:14:18.573Z",
+  "task": "063-auto-mail-parent-handle",
+  "repo_sha": "4d438e602fcbf2d06d4bf3e0fcefb6f6dc70b922",
+  "task_dir_at_sha": false,
+  "docs": {
+   "plan.html": 106264,
+   "context.md": 19088
+  },
+  "partial": [],
+  "threads": [
+   {
+    "id": "b0aeee66-01",
+    "file": "plan.html",
+    "title": "No-agent hook cost is still overstated outside AC-7",
+    "priority": "p2",
+    "review": "The earlier resolved hook thread fixed AC-7 and the hookscmd.go file row to say \"zero marker-directory work\", but this decision, the coverage map, and end-state-flow still say a no- agent_id hook does \"no filesystem work\", \"zero syscalls\", or \"no stat\". I checked the 062 base: newHooksFireCmd always evaluates mailNudge(cwd, hookCtx) before calling emitAdditionalContext , and mailNudge calls mail.HasPending , whose implementation is an os.Stat of the pending-flag path. The accurate contract is that the new marker observer adds no marker filesystem work when agent_id is absent; T1's durable hook log write and pending-flag stat still happen. Please align all remaining \"zero filesystem/syscall/stat\" wording, or the tests remain stronger than the shipped hook path can satisfy.",
+    "anchor": "D-063-5",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "b0aeee66-02",
+    "file": "plan.html",
+    "title": "Attribute contract conflicts for Subagent absolute sends",
+    "priority": "p2",
+    "review": "AC-6 says \"mail sent without a handle carries no attributes key at all\", but the Solution says Sender becomes the envelope attributes and the API/Phase 5 say Send stamps attributes from in.Sender , not only when in.To was a handle. That leaves Subagent-to-absolute-Address sends undefined: should they carry senderKind / senderAgentType , or should attributes be limited to #parent ? D-063-10 protects byte identity for non-Subagents, which is enough for existing T1 callers, but AC-6's \"without a handle\" wording is broader than that and contradicts the planned implementation path.",
+    "anchor": "AC-6",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "b0aeee66-03",
+    "file": "plan.html",
+    "title": "Seam wording conflicts with existing outside-path observations",
+    "priority": "p2",
+    "review": "AC-11 currently says no file outside auto-mail/ opens the store, flag directory, or marker directory, but the 062 seam guard is narrower: auto-mail/conformance/seam_test.go only rejects files that name the Mail store and also open a database, plus imports of auto-mail/internal/... from outside the module. It explicitly allows outside observations because auto-cli/cmd/auto/hooksmail_test.go and the harness stat or list ~/.auto/mail / alpha-flags to prove the hook does not create a store. This task's planned auto-cli/cmd/auto/hooksagent_test.go will need the same kind of observation for alpha-agents . Please narrow AC-11 to \"no direct Mail-store database access and no internal imports\", and allow outside tests/harness code to observe Mail paths without treating that as a seam violation.",
+    "anchor": "AC-11",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "b0aeee66-04",
+    "file": "plan.html",
+    "title": "Sentinel errors are mixed with user-facing remediation text",
+    "priority": "p2",
+    "review": "The context's error-handling pattern is \"sentinel errors, then wrap\": existing mail.ErrUnknownMail , ErrNoDelivery , ErrInvalidAddress , and ErrStoreNotEmpty are stable branch tokens in client.go , while call sites wrap them with command-specific remediation using errors.Is . The handle.go row and Phase 1/2 instead say the sentinel vars themselves carry full remediation text and that ErrUnknownHandle \"lists what is known\", which needs dynamic values. Please separate the contract: keep the exported sentinel errors as branchable tokens, and specify where the dynamic/user-facing messages are constructed and wrapped so the CLI can still produce the four distinct stderr messages without string matching.",
+    "anchor": "auto-mail/mail/handle.go",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "b0aeee66-05",
+    "file": "plan.html",
+    "title": "Wrong autodoc command for regenerating CLAUDE.md",
+    "priority": "p2",
+    "review": "This row and Phase 1 say auto doc fix / auto doc fixed regenerate the root CLAUDE.md documentation index. I checked auto-doc/internal/commands/fix.go : fix reports doc/link issues and its own \"After All Groups Complete\" text tells the caller to run auto doc agents . The command that actually rewrites AGENTS.md / CLAUDE.md is implemented in auto-doc/internal/commands/agents.go . Add auto doc agents to the Phase 1 verification/update sequence, or remove the CLAUDE.md file-change row if this task should not refresh the agent index.",
+    "anchor": "CLAUDE.md",
+    "anchor_found": true,
+    "disposition": "resolved"
+   },
+   {
+    "id": "b0aeee66-06",
+    "file": "plan.html",
+    "title": "Regression gate contradicts planned additive test edits",
+    "priority": "p1",
+    "review": "AC-15 requires the T1 suite to pass \"without modification\", but the File Changes and phases explicitly edit existing T1 test files: auto-mail/mail/mail_test.go , auto-mail/internal/cli/cli_test.go , auto-mail/internal/store/store_test.go , auto-mail/conformance/conformance.go , and auto-mail/conformance/conformance_test.go . Phase 5 then says to \"confirm every T1 test file is unmodified in the diff\" and suggests git diff --stat main -- auto-mail , which cannot be true if new tests are added to those files and cannot prove existing assertions were preserved. Please restate this as \"existing T1 assertions are not removed or weakened; new tests may be added additively\", and name a usable verification, such as reviewing git diff for removed/rewritten assertions plus running the existing harness/tests/mail_flow/test_mail_loop.py as well as the new parent-handle tests. The current wording makes the acceptance gate impossible to satisfy literally.",
+    "anchor": "AC-15",
+    "anchor_found": true,
+    "disposition": "resolved"
+   }
+  ],
+  "id": "063@01a03ac6",
+  "anchored": 1.0,
+  "est_tokens": 31338
+ }
+]
