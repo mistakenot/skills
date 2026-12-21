@@ -1,5 +1,6 @@
 .tmp
 docs/reflection/retrievals.ndjson.lock
+.auto/skills/lock.json.lock
 .ntm
 node_modules/
 planning-doc-workspace/
