@@ -10,6 +10,13 @@ NC='\033[0m'
 
 errors=0
 
+# Inside a git hook, git exports GIT_DIR/GIT_INDEX_FILE/GIT_WORK_TREE. In a
+# linked worktree the inherited GIT_DIR points at .git/worktrees/<name>, and
+# `auto skill` then runs its git-cache fetches against the wrong repository and
+# reports pinned commits as "unavailable upstream". Run auto's git-using
+# commands without those vars; git itself (git add below) keeps the hook env.
+SKILL_GIT_ENV=(env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE)
+
 step() { printf "${YELLOW}=> %s${NC}\n" "$1"; }
 pass() { printf "${GREEN}   OK${NC}\n"; }
 fail() { printf "${RED}   FAIL${NC}\n"; errors=$((errors + 1)); }
@@ -25,7 +32,7 @@ fi
 
 # 2. Lint skills
 step "auto skill lint"
-if auto skill lint --text 2>&1; then
+if "${SKILL_GIT_ENV[@]}" auto skill lint --text 2>&1; then
   pass
 else
   fail
@@ -51,7 +58,7 @@ fi
 
 # 5. Sync skills into agent configs and stage generated files
 step "auto skill sync"
-if auto skill sync --text 2>&1; then
+if "${SKILL_GIT_ENV[@]}" auto skill sync --text 2>&1; then
   # Stage all files that sync may have generated/updated
   for path in .agents/ .claude/skills/ AGENTS.md CLAUDE.md; do
     if [ -e "$path" ]; then
