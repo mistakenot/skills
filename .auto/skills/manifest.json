@@ -38,10 +38,10 @@
       "render_version": "1"
     },
     "complete-task": {
-      "template_hash": "340d433dfd76409a9a8975c5f3f8a5b11b26e0f3fb30c4714ab648c376462726",
+      "template_hash": "f7e66ffda98a001085269b2963191180395dafda701bde322beb2b05a62d6104",
       "replacements": {},
       "file_refs": [],
-      "skill_version": "fa534ad5fbb40cc51e03c53231ada74fa4603234b929ae588048a1f97be2bbc7",
+      "skill_version": "4f4bf963c2b17fc36df13c33cea71e5fb087dd9208b7416e729b3220754578b1",
       "render_version": "1"
     },
     "consult-the-council": {
@@ -305,7 +305,7 @@
         "borrow-from-oss": "3be3cfdda571aa2dd695578dabce31b918091c1743cdd8fdf9127b8d38f5a258",
         "code-review": "ceee2ff7fe64e768b7906ffab276097b5b79bf55991438ebdef081ee284e4239",
         "commit-task": "7de0c2f70a513e55b8b18109989973bc4c88a34c8675956b6f71a6d30e15a7c7",
-        "complete-task": "fa534ad5fbb40cc51e03c53231ada74fa4603234b929ae588048a1f97be2bbc7",
+        "complete-task": "4f4bf963c2b17fc36df13c33cea71e5fb087dd9208b7416e729b3220754578b1",
         "consult-the-council": "aaa50e4581ab1dd9111af3fbb71ef08195d57a5b539d7d1aebf9355403f2a30d",
         "delegate": "4c30751bdec1b7ed520927cf8068fcffb8a9fe967cac29321527c4012393e6e8",
         "delegate-task": "cabee122c4dabbe9bd5e9f17376940cbf2b6ba1655e2cc32d8e0ff42f18ad29b",
@@ -351,7 +351,7 @@
         "borrow-from-oss": "3be3cfdda571aa2dd695578dabce31b918091c1743cdd8fdf9127b8d38f5a258",
         "code-review": "ceee2ff7fe64e768b7906ffab276097b5b79bf55991438ebdef081ee284e4239",
         "commit-task": "7de0c2f70a513e55b8b18109989973bc4c88a34c8675956b6f71a6d30e15a7c7",
-        "complete-task": "fa534ad5fbb40cc51e03c53231ada74fa4603234b929ae588048a1f97be2bbc7",
+        "complete-task": "4f4bf963c2b17fc36df13c33cea71e5fb087dd9208b7416e729b3220754578b1",
         "consult-the-council": "aaa50e4581ab1dd9111af3fbb71ef08195d57a5b539d7d1aebf9355403f2a30d",
         "delegate": "4c30751bdec1b7ed520927cf8068fcffb8a9fe967cac29321527c4012393e6e8",
         "delegate-task": "cabee122c4dabbe9bd5e9f17376940cbf2b6ba1655e2cc32d8e0ff42f18ad29b",

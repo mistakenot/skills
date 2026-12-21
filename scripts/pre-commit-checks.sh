@@ -60,7 +60,7 @@ fi
 step "auto skill sync"
 if "${SKILL_GIT_ENV[@]}" auto skill sync --text 2>&1; then
   # Stage all files that sync may have generated/updated
-  for path in .agents/ .claude/skills/ AGENTS.md CLAUDE.md; do
+  for path in .agents/ .claude/skills/ .auto/skills/manifest.json AGENTS.md CLAUDE.md; do
     if [ -e "$path" ]; then
       git add -N "$path" 2>/dev/null || true
       changed=$(git diff --name-only "$path" 2>/dev/null || true)
