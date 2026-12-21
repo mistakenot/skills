@@ -1,6 +1,6 @@
 ---
 name: complete-task
-description: "Finalizes a feature branch and merges it to main. Addresses remaining PR feedback, runs tests, writes feedback.md, merges the PR, exits the worktree, and verifies the merge. Use when 'complete task', 'finalize and merge', 'ship this task', or when the feature branch is ready to ship."
+description: "Finalizes a feature branch and merges it to main. Addresses remaining PR feedback, runs tests, writes task feedback (feedback.md, or a PR comment when there is no task folder), merges the PR, exits the worktree, and verifies the merge. Use when 'complete task', 'finalize and merge', 'ship this task', or when the feature branch is ready to ship."
 ---
 
 # Complete Task
@@ -42,6 +42,22 @@ If steps 1-2 produced new commits, push them.
 Create `feedback.md` in the task folder using the template below.
 
 See [references/template-feedback.md](references/template-feedback.md) for the feedback template.
+
+**No task folder?** When the work has no task doc (for example it came from an issue, a bead or a freeform prompt), do not create a task folder just for this. Post the same feedback as a comment on the PR instead:
+
+```bash
+gh pr comment <pr> --body-file <feedback-file>
+```
+
+A PR comment is often public and cannot be fully retracted (notifications, caches and mirrors keep it). Before posting, re-read it and remove private data and PII:
+
+- Names, usernames, email addresses, hostnames and machine or account identifiers. Write "the user" or "the host".
+- Absolute paths that reveal a home directory or local layout. Use repo-relative paths.
+- Secrets of any kind: tokens, keys, credentials, URLs with credentials in them, and contents of settings or environment files.
+- Real data copied from sessions, logs, fixtures or customer systems: ids, message text, file contents. Describe it instead of quoting it.
+- Details of other private projects or local tooling that the repo does not already show.
+
+If the feedback cannot be useful without one of these, leave it out and say so. Never put it in the comment.
 
 ### Step 5: Tear down worktree environment
 
