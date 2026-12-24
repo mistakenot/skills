@@ -1,11 +1,11 @@
 ---
 name: execute-task
-description: "Autonomously implements a planned task end-to-end using the coordinator-subagent pattern. Reads task docs, creates a worktree, dispatches subagents per phase, tracks progress, and opens a PR. Use when 'execute task', 'implement task', or after planning docs have been committed."
+description: "Autonomously implements a planned task end-to-end: reads task docs, creates a worktree, implements each plan phase in order, and opens a PR. Use when 'execute task', 'implement task', or after planning docs have been committed."
 ---
 
 # Execute Task
 
-Autonomous end-to-end implementation using the coordinator-subagent pattern.
+Autonomous end-to-end implementation, phase by phase, in the main session.
 
 > Part of the task planning workflow. See [references/workflow-overview.md](references/workflow-overview.md) for the full pipeline.
 

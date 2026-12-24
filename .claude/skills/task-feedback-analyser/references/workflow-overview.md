@@ -8,7 +8,7 @@ Plan (on main)                          Execute                    Review & Comp
 ────────────────────                    ───────                    ─────────────────
 /new-task                   /execute-task $ID          /address-feedback
   → plan.html (Requirements tab)         → worktree + branch      /complete-task
-/new-solution                 → subagent per phase      → merge
+/new-solution                 → phase by phase          → merge
   → context.md                            → PR
   → plan.html (Verification + Solution)
 /new-plan

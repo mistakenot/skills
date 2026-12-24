@@ -23,73 +23,47 @@ Task ID (numeric, e.g. `042`).
    not the mermaid diagram beside it
 6. Find the first phase not yet `status="done"` (supports session resumption)
 
-## Coordinator-Subagent Pattern
+## Execute Phases
 
-Dispatch one subagent per phase. No nesting beyond two levels.
+Work through the phases yourself, one at a time, in the worktree. Use the
+`depends-on` DAG to pick the order — and as a hint for what each phase builds on —
+but never run phases in parallel.
 
-**Dispatch each subagent unnamed.** If your subagent tool takes a `name` (or other
-identity) parameter, omit it: a named agent is an addressable teammate whose report is
-only delivered once your turn ends, and this coordinator runs as one long unattended
-turn -- you would mark the phase complete having never read its result. Wait for each
-completion notification; do not poll an agent-listing tool, and never ask a subagent to
-resend its report.
+For each phase:
 
-### What each subagent receives
+1. Set `status="active"` on its `<pd-phase n="N">` in the Plan tab, so an
+   interrupted run leaves a trace of where it got to
+2. Re-read the phase's steps, and the ACs it covers in the Verification tab
+3. Identify and use relevant skills before coding
+4. Implement the steps:
+   - Only touch the files listed in the phase's `files` attribute -- don't "improve"
+     adjacent code or refactor things that aren't broken
+   - Match existing code style, even if you'd do it differently
+   - Fix routine failures (test bugs, type errors, lint) yourself
+5. Run the phase's verify checks (typecheck, tests, lint)
+6. Set `status="done"` on the phase and commit the code and `plan.html` together:
+   `feat($ID): phase N - description`
 
-- Absolute worktree path (critical -- subagents do not inherit coordinator cwd)
-- Task folder path (absolute)
-- Phase number and name to execute
-- Instructions:
-  - Read `plan.html` (Plan tab for the phase steps, Solution and Verification tabs
-    for the approach and the ACs it must satisfy) and `context.md` before starting
-  - Identify and use relevant skills before coding
-  - Only touch the files listed in that phase's `files` attribute -- don't "improve"
-    adjacent code or refactor things that aren't broken
-  - Match existing code style, even if you'd do it differently
-  - State assumptions before coding. If the phase step is ambiguous, surface the ambiguity back to the coordinator rather than guessing
-  - Never ask the user directly from a subagent; only the coordinator decides whether a question is worth stopping for
-  - Fix routine failures (test bugs, type errors, lint) autonomously
-  - Stop on fundamental issues (wrong architecture, missing prerequisites)
-  - Leave `plan.html` alone -- the coordinator owns phase status
-  - Commit at end: `feat($ID): phase N - description`
+Keep a running list of problems encountered, for the PR body.
 
-### What each subagent returns
+**Ambiguity** -- resolve it from the task docs where they settle it, and record the
+choice. Ask the user only when the decision is load-bearing (schema, scope, anything
+destructive): this run is usually unattended in a background worker, where a question
+halts everything until a human answers it.
 
-- **Status**: pass or fail
-- **Files changed**: list of paths
-- **Verification results**: typecheck output, test summaries
-- **Issues encountered**: even on pass
+**Fundamental failure** (wrong architecture, missing prerequisites) -- stop, record
+what happened, skip to Open PR.
 
-### Coordinator after each subagent
+## Compaction and Resumption
 
-1. Read results
-2. Update the phase in the Plan tab of `plan.html`: set `status="done"` on that
-   `<pd-phase>` (it was `status="active"` while in flight). This is a plain
-   attribute edit on the `<pd-phase n="N">` element
-3. Commit: `docs($ID): mark phase N complete`
-4. Decide next action:
-   - Clean pass -> dispatch next phase (follow the `depends-on` DAG for parallelism)
-   - Routine failure subagent couldn't fix -> attempt resolution
-   - Fundamental failure -> stop, record what happened, skip to PR
-   - Ambiguity a subagent surfaced -> resolve it from the task docs where they settle it, and record the choice. Ask the user only when the decision is load-bearing (schema, scope, anything destructive): this run is usually unattended in a background worker, where a question halts everything until a human answers it
-5. Maintain running list of problems encountered
+If the context is compacted mid-run, the summary must keep: the task ID, the absolute
+task folder and worktree paths, the branch, which phases are done and which is in
+progress, and the running problem list. That is everything needed to carry on.
 
-Set `status="active"` on a phase when you dispatch it, so an interrupted run leaves
-a trace of where it got to.
-
-### Parallel vs serial
-
-- Follow the `depends-on` DAG from the Plan tab's `<pd-phase>` elements
-- Independent phases can run in parallel when the DAG allows
-- Core implementation phases -> serial to reduce conflicts
-- When in doubt, go serial
-
-## Session Resumption
-
-If session ends mid-execution, a new session reads `plan.html` -- phases with
+If the session ends mid-execution, a new session reads `plan.html` -- phases with
 `status="done"` are finished, resume from the first phase that isn't. A phase left
-`status="active"` was interrupted mid-flight: re-dispatch it. No additional state
-tracking needed.
+`status="active"` was interrupted mid-flight: check the worktree for uncommitted work
+from it, then redo the phase. No additional state tracking needed.
 
 ## Open PR
 
@@ -97,7 +71,7 @@ After all phases complete (or after stopping on failure), open a PR.
 
 Before opening the PR, advance the task to `complete` — this is the worker
 marking the work done. See [task-status.md](task-status.md): set `status="complete"`
-on `<pd-doc>` in `plan.html`, and include it in the final docs commit.
+on `<pd-doc>` in `plan.html`, and include it in the final commit.
 
 See [template-pr-body.md](template-pr-body.md) for the PR body template.
 

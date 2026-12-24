@@ -26,8 +26,4 @@ feat($ID): phase N - $description
 intent(task): $what_this_phase_accomplishes
 ```
 
-## Plan Tracking Commits
-
-```
-docs($ID): mark phase N complete
-```
+Each phase commit also carries that phase's `status="done"` edit to `plan.html` — there is no separate plan-tracking commit.
