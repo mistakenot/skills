@@ -1,0 +1,69 @@
+{
+  "plan_id": "966ff16c295d",
+  "batch": "opus-baseline",
+  "fixture_id": "auto-stack-043-etl-registry-discovery",
+  "prompt": "/new-task-quick auto etl repository discovery should be done via global config files registering projects, not purely from the message trail of agents, we keep sucking in lots of unrelated project data from random github projects i pulled in.\n\nStop after Stage 4 (self-check); do not run the Codex review.",
+  "target": "/home/vscode/src/auto-stack",
+  "start_sha": "3f6a3334b30117262f559f2e66924fbc7611cb31",
+  "arm_id": "skills-394d3100abb9",
+  "skills_sha": "394d3100abb9769012a3832faebbd00b3fe3acad",
+  "model": "anthropic/claude-opus-5-5",
+  "run": "auto-stack-043-etl-registry-discovery-skills-394d3100abb9-scripted-20260928-164034",
+  "trial": "auto-stack-043-etl-registry-disc__xj6cX3o",
+  "completion": "ok",
+  "cost_usd": 3.125872,
+  "wall_ms": 565230,
+  "task_dir": "docs/tasks/045-etl-registry-scoped-discovery",
+  "plan_path": "src/plan-review/data/plans/966ff16c295d/plan.html",
+  "context_path": "src/plan-review/data/plans/966ff16c295d/context.md",
+  "transcript_path": "/home/vscode/src/skills/src/planning-eval-harbor/runs/auto-stack-043-etl-registry-discovery-skills-394d3100abb9-scripted-20260928-164034/auto-stack-043-etl-registry-disc__xj6cX3o/transcript.txt",
+  "checks": {
+    "questions": 3,
+    "open_questions": 3,
+    "codex_ran": false,
+    "lint": {
+      "ok": false,
+      "codes": [
+        "open-question"
+      ],
+      "blocking": []
+    }
+  },
+  "ingested_at": "2026-09-28T16:50:03+00:00",
+  "rows": [
+    {
+      "plan_id": "966ff16c295d",
+      "batch": "opus-baseline",
+      "fixture_id": "auto-stack-043-etl-registry-discovery",
+      "prompt": "/new-task-quick auto etl repository discovery should be done via global config files registering projects, not purely from the message trail of agents, we keep sucking in lots of unrelated project data from random github projects i pulled in.\n\nStop after Stage 4 (self-check); do not run the Codex review.",
+      "target": "/home/vscode/src/auto-stack",
+      "start_sha": "3f6a3334b30117262f559f2e66924fbc7611cb31",
+      "arm_id": "skills-394d3100abb9",
+      "skills_sha": "394d3100abb9769012a3832faebbd00b3fe3acad",
+      "model": "anthropic/claude-opus-5-5",
+      "run": "auto-stack-043-etl-registry-discovery-skills-394d3100abb9-scripted-20260928-164034",
+      "trial": "auto-stack-043-etl-registry-disc__xj6cX3o",
+      "completion": "ok",
+      "cost_usd": 3.125872,
+      "wall_ms": 565230,
+      "task_dir": "docs/tasks/045-etl-registry-scoped-discovery",
+      "plan_path": "/home/vscode/src/skills/src/planning-eval-harbor/runs/auto-stack-043-etl-registry-discovery-skills-394d3100abb9-scripted-20260928-164034/auto-stack-043-etl-registry-disc__xj6cX3o/produced/docs/tasks/045-etl-registry-scoped-discovery/plan.html",
+      "context_path": "/home/vscode/src/skills/src/planning-eval-harbor/runs/auto-stack-043-etl-registry-discovery-skills-394d3100abb9-scripted-20260928-164034/auto-stack-043-etl-registry-disc__xj6cX3o/produced/docs/tasks/045-etl-registry-scoped-discovery/context.md",
+      "transcript_path": "/home/vscode/src/skills/src/planning-eval-harbor/runs/auto-stack-043-etl-registry-discovery-skills-394d3100abb9-scripted-20260928-164034/auto-stack-043-etl-registry-disc__xj6cX3o/transcript.txt",
+      "checks": {
+        "questions": 3,
+        "open_questions": 3,
+        "codex_ran": false,
+        "lint": {
+          "ok": false,
+          "codes": [
+            "open-question"
+          ],
+          "blocking": []
+        }
+      },
+      "ingested_at": "2026-09-28T16:50:03+00:00"
+    }
+  ],
+  "snapshot_at": "2026-12-24T13:19:42+00:00"
+}

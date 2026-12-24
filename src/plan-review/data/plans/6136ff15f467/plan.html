@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>001: time-flag-ergonomics</title>
+  <script src="https://cdn.jsdelivr.net/gh/mistakenot/skills@pd-v0.9.0/pd-components/dist/pd.min.js" defer></script>
+</head>
+<body>
+  <script type="application/json" id="pd-meta">{"id":"001","name":"time-flag-ergonomics","status":"planning","created":"2026-09-28"}</script>
+  <!-- AI: When a PR is created for this work, update pr="pending" below with the PR URL -->
+  <pd-doc title="001: time-flag-ergonomics" status="draft" pr="pending" generated="2026-09-28">
+
+  <pd-tab name="Requirements">
+    <pd-scope></pd-scope>
+
+    <pd-section id="problem" title="Problem">
+      <md><script type="text/plain">
+The jlogs time flags are awkward to use. `--since 1d` fails because the value goes straight to `time.ParseDuration`, which has no day or week units. `--since 2h --before …` silently ignores `--before`, because `buildTimeFilter` returns as soon as `--since` is set. `--after 2026-03-13` is rejected because only full RFC 3339 timestamps are accepted.
+      </script></md>
+    </pd-section>
+
+    <pd-section id="goals" title="Goals">
+      <md><script type="text/plain">
+- `--since` accepts day (`d`) and week (`w`) units alongside `s`/`m`/`h`, including compound values such as `1d12h`.
+- No combination of `--since` / `--after` / `--before` is silently dropped. Each flag is either applied as a bound or rejected with a clear error.
+- `--after` and `--before` accept a plain date (`YYYY-MM-DD`) as well as full RFC 3339.
+- Error messages for bad time values say which formats and units are accepted.
+- The `--help` text (flag descriptions, `Example:` block, missing-filter error) in `cmd/root.go`, `README.md`, and `usage.md` all describe the behaviour we ship.
+      </script></md>
+    </pd-section>
+
+    <pd-section id="out-of-scope" title="Out of Scope">
+      <md><script type="text/plain">
+- Calendar-aware units such as months (`mo`) and years (`y`), which have variable length.
+- Natural-language times (`yesterday`, `last tuesday`) and relative `--after`/`--before` values (`--before 1h`).
+- Zone-less date-times (`2026-03-13T12:00:00` with no offset). Only a bare date or full RFC 3339 is accepted.
+- Changing how log files are selected or scanned (`scanner.SelectFiles` already honours both bounds).
+- Any new flags, and making a time filter optional.
+      </script></md>
+    </pd-section>
+
+    <pd-section id="open-questions" title="Open Questions">
+      <md><script type="text/plain">
+Assumptions made while proceeding. Each can be revisited, but none blocks the plan:
+
+- [x] `1d` = 24h and `1w` = 168h, as fixed durations with no DST or calendar maths. This is consistent with how `--since` is already relative to "now".
+- [x] Compound and fractional values work the way `time.ParseDuration` handles them: `1d12h` and `1.5d` are valid.
+- [x] A zero or negative `--since` (`0s`, `-1h`) is rejected. Today it is accepted and yields an empty or future window, which is never what the user wants.
+- [x] An inverted range (lower bound later than upper bound) is an error rather than a silent empty result.
+- [x] `--since` together with `--after` is an error, because both set the lower bound and there is no sensible way to merge them.
+- [x] A plain date means midnight at the *start* of that day, for both `--after` and `--before`. So `--after 2026-03-13 --before 2026-03-14` is exactly one day.
+      </script></md>
+
+      <pd-question id="Q-1" status="open" priority="p1" for="user"
+                   title="--since + --before: combine into a window, or reject?"
+                   recommendedAnswer="Combine: --since sets the lower bound (now − d), --before sets the upper bound. Reject only --since with --after, and any inverted range.">
+        <md><script type="text/plain">
+You offered either option. Combining is more useful ("the last 2h, but stop at the deploy at 14:05"), and `TimeFilter` already holds both bounds, so the work is small. The case for rejecting: a reader could take `--since 2h --before X` to mean "the 2h before X". Rejecting avoids that ambiguity but gives up a useful window. This choice changes `buildTimeFilter`, the help text, and three acceptance criteria.
+        </script></md>
+      </pd-question>
+
+      <pd-question id="Q-2" status="open" priority="p1" for="user"
+                   title="Which time zone is a plain date (--after 2026-03-13) in?"
+                   recommendedAnswer="UTC — deterministic across machines/ssh, matches the Z-suffixed examples, and agents (the primary users) get the same answer everywhere.">
+        <md><script type="text/plain">
+With a full RFC 3339 value, the offset is explicit. A bare date has no offset, so we have to pick one. **UTC** gives the same result on every machine and over `ssh prod "jlogs …"`, and matches the docs' `…Z` examples. **Local time** is what a human at a terminal would naturally mean, but the same command then selects a different window on a server set to a different zone. Whichever we pick is documented in the help text.
+        </script></md>
+      </pd-question>
+    </pd-section>
+  </pd-tab>
+
+  <pd-tab name="Verification">
+    <pd-section id="test-strategy" title="Test Strategy">
+      <md><script type="text/plain">
+Two layers, both using the existing Go test tooling (`go test ./...`, no new dependencies):
+
+- **Unit (`internal/filter/filter_test.go`)**: table-driven tests for the parsing and combination logic. The new `BuildTimeFilter` takes `now time.Time` as a parameter, so window maths is checked against a fixed clock rather than `time.Now()`.
+- **E2E (`e2e/e2e_test.go`)**: runs the built binary. New tests pipe **synthetic PM2 lines through stdin**, with timestamps generated relative to `time.Now()` or pinned to fixed dates. They don't depend on the gitignored `testdata/` directory. Each test asserts which entries survive, plus stderr and exit code for the error paths.
+- **Docs sync**: `TestHelpOutput` gains assertions that `--help` mentions the day unit and the plain-date format. `README.md` and `usage.md` are checked by review against the final `--help` output (the executor regenerates the verbatim help copy in `usage.md`).
+
+Existing tests must keep passing wherever `testdata/` is present.
+      </script></md>
+    </pd-section>
+
+    <pd-mermaid caption="Coverage map">
+flowchart LR
+  U[Unit: ParseSince / ParseTime / BuildTimeFilter] --> E[E2E: binary via stdin]
+  E --> H[E2E: --help text]
+  H --> D[Review: README.md + usage.md match --help]
+    </pd-mermaid>
+
+    <pd-section id="acceptance-criteria" title="Acceptance Criteria">
+      <pd-trace caption="Acceptance coverage"></pd-trace>
+
+      <pd-ac id="AC-1" title="--since accepts days and weeks" phases="1" tests="internal/filter/filter_test.go,e2e/e2e_test.go">
+        <md><script type="text/plain">
+- Given `--since` values `1d`, `2w`, `1d12h`, `1.5d`, `90m`
+- When they are parsed
+- Then they equal 24h, 336h, 36h, 36h, and 90m respectively
+- And, e2e: with stdin entries 20h and 30h old, `--app web --since 1d` outputs only the 20h-old entry, with exit 0
+        </script></md>
+      </pd-ac>
+
+      <pd-ac id="AC-2" title="Bad --since values fail loudly with the supported units" phases="1,3" tests="internal/filter/filter_test.go,e2e/e2e_test.go">
+        <md><script type="text/plain">
+- Given `--since` of `abc`, `1y`, `0s`, or `-1h`
+- When jlogs runs
+- Then it exits non-zero, and stderr names the flag and lists the supported units (`s, m, h, d, w`)
+        </script></md>
+      </pd-ac>
+
+      <pd-ac id="AC-3" title="--after / --before accept a plain date" phases="2" tests="internal/filter/filter_test.go,e2e/e2e_test.go">
+        <md><script type="text/plain">
+- Given `--after 2026-03-13` and/or `--before 2026-03-14`
+- When the filter is built
+- Then the bounds are `2026-03-13T00:00:00Z` and `2026-03-14T00:00:00Z` (per Q-2)
+- And full RFC 3339 values (including fractional seconds and offsets such as `+02:00`) still parse as before
+- And, e2e: with stdin entries on 2026-03-12, 2026-03-13 and 2026-03-14, `--after 2026-03-13 --before 2026-03-14` outputs only the 2026-03-13 entry
+        </script></md>
+      </pd-ac>
+
+      <pd-ac id="AC-4" title="Bad dates fail with the accepted formats" phases="2,3" tests="internal/filter/filter_test.go,e2e/e2e_test.go">
+        <md><script type="text/plain">
+- Given `--after 03/13/2026`, `--after 2026-13-01`, or `--before 2026-03-13T12:00:00` (no zone)
+- When jlogs runs
+- Then it exits non-zero, and stderr names the flag and says it accepts `YYYY-MM-DD` or RFC 3339
+        </script></md>
+      </pd-ac>
+
+      <pd-ac id="AC-5" title="--since + --before apply both bounds" phases="3" tests="internal/filter/filter_test.go,e2e/e2e_test.go">
+        <md><script type="text/plain">
+- Given `--since 2h --before X`, with a fixed `now`
+- When the filter is built
+- Then `After = now − 2h` and `Before = X`. Neither flag is dropped (per Q-1)
+- And, e2e: with stdin entries at now−3h, now−90m, and now−30m, and `--before` set to now−1h, only the now−90m entry is output
+        </script></md>
+      </pd-ac>
+
+      <pd-ac id="AC-6" title="--since + --after is rejected, not silently resolved" phases="3" tests="internal/filter/filter_test.go,e2e/e2e_test.go">
+        <md><script type="text/plain">
+- Given `--since 2h --after 2026-03-13`
+- When jlogs runs
+- Then it exits non-zero, and stderr says `--since` and `--after` cannot be combined
+        </script></md>
+      </pd-ac>
+
+      <pd-ac id="AC-7" title="Inverted ranges are rejected" phases="3" tests="internal/filter/filter_test.go,e2e/e2e_test.go">
+        <md><script type="text/plain">
+- Given a lower bound later than the upper bound (`--after 2026-03-14 --before 2026-03-13`, or `--since 1h --before <2h ago>`)
+- When jlogs runs
+- Then it exits non-zero, and stderr reports an empty/inverted time range showing both resolved bounds
+        </script></md>
+      </pd-ac>
+
+      <pd-ac id="AC-8" title="Help text, README and usage.md describe the shipped behaviour" phases="1,2,3,4" tests="e2e/e2e_test.go">
+        <md><script type="text/plain">
+- Given the final build
+- When `jlogs --help` runs
+- Then the `--since` flag help lists `d` and `w`, the `--after`/`--before` help mentions `YYYY-MM-DD`, and the Examples include a `--since 1d` example and a plain-date example
+- And the missing-filter error's examples use the same forms
+- And `README.md` (Flags table, Quick start, Time filtering) and `usage.md` (Time filtering, flag reference, verbatim help copy) describe the same units, formats, zone, and combination rules
+        </script></md>
+      </pd-ac>
+
+      <pd-ac id="AC-9" title="Existing behaviour is unchanged" phases="3,4" tests="internal/filter/filter_test.go,e2e/e2e_test.go">
+        <md><script type="text/plain">
+- Given no time flag at all
+- When jlogs runs
+- Then it still fails with "a time filter is required"
+- And the existing `--since 10m/2h/60s`, RFC 3339 `--after`/`--before`, and stats/schema/stdin flows behave as before (`go test ./...` is green where `testdata/` is present)
+        </script></md>
+      </pd-ac>
+    </pd-section>
+
+    <pd-section id="verification-gaps" title="Known Gaps &amp; Risks">
+      <md><script type="text/plain">
+- **Time-relative e2e tests** use generous margins (hours, not seconds) around `now`, so a slow CI run can't flake them.
+- **`testdata/` is gitignored and absent here.** Most existing e2e tests can't run without it. The new tests are self-contained, but the "unchanged" check (AC-9) relies on a machine that has `testdata/`.
+- **Docs sync is not machine-checked** beyond the `--help` assertions. `README.md` and `usage.md` are verified by review.
+- The DST/calendar semantics of `d` are deliberately not tested, because `d` is fixed at 24h (see assumptions).
+      </script></md>
+    </pd-section>
+  </pd-tab>
+
+  <pd-tab name="Solution">
+    <pd-section id="approach" title="Approach">
+      <md><script type="text/plain">
+All time-flag parsing and combination rules move into `internal/filter`, behind one entry point, `BuildTimeFilter(since, after, before, now)`. `cmd/root.go`'s `buildTimeFilter()` becomes a one-line wrapper that passes `time.Now()`. Everything downstream (`TimeFilter`, `MatchTime`, scanner file selection, stats) stays as it is, because `TimeFilter` already holds two independent bounds.
+
+- **Days and weeks:** `ParseSince` rewrites each `<number>d` / `<number>w` segment into hours (`1d12h` → `24h12h`, which `time.ParseDuration` sums), then delegates to `time.ParseDuration`. Results `≤ 0` are rejected. Errors list the supported units.
+- **Plain dates:** a new `ParseTime` tries `time.RFC3339` first, then `"2006-01-02"` in UTC (Q-2), giving midnight at the start of the day. `NewTimeFilterAbsolute` uses it. Errors name both accepted forms.
+- **Combination rules** in `BuildTimeFilter`:
+
+| Flags given | Result |
+|---|---|
+| none | error: "a time filter is required…" (unchanged text, updated examples) |
+| `--since` | `After = now − d` |
+| `--after` and/or `--before` | the absolute bounds, as today |
+| `--since` + `--before` | `After = now − d`, `Before = parsed` (Q-1) |
+| `--since` + `--after` (± `--before`) | error: both set the start of the range |
+| any, with `After > Before` | error: empty time range, showing both bounds in RFC 3339 |
+
+- **Docs:** the flag descriptions, the `Example:` block, and the missing-filter error in `cmd/root.go` are updated, then mirrored into `README.md` and `usage.md`.
+      </script></md>
+    </pd-section>
+
+    <pd-api kind="package" name="filter" lang="go" path="internal/filter/filter.go" caption="Public surface after the change">
+      <pd-member kind="func" sig="ParseSince(s string) (time.Duration, error)">Go duration syntax plus `d` (24h) and `w` (168h), compound and fractional. Rejects values ≤ 0. Error lists `s, m, h, d, w`.</pd-member>
+      <pd-member kind="func" sig="ParseTime(s string) (time.Time, error)">New. RFC 3339 or `YYYY-MM-DD` (midnight UTC). Error names both forms.</pd-member>
+      <pd-member kind="func" sig="BuildTimeFilter(since, after, before string, now time.Time) (TimeFilter, error)">New. The single entry point: applies the combination table and the inverted-range check.</pd-member>
+      <pd-member kind="func" sig="NewTimeFilterAbsolute(after, before string) (TimeFilter, error)">Now parses via ParseTime.</pd-member>
+      <pd-member kind="func" sig="NewTimeFilterSince(d time.Duration) TimeFilter">Unchanged (still used by callers/tests).</pd-member>
+    </pd-api>
+
+    <pd-cli title="jlogs — after the change" caption="What the user sees">
+      <pd-cmd note="days/weeks">jlogs --app web --since 1d</pd-cmd>
+      <pd-cmd note="plain date, midnight UTC">jlogs --app web --after 2026-03-13 --before 2026-03-14</pd-cmd>
+      <pd-cmd note="last 2h, capped at a fixed time">jlogs --app web --since 2h --before 2026-03-13T14:05:00Z</pd-cmd>
+      <pd-cmd note="conflicting lower bounds">jlogs --app web --since 2h --after 2026-03-13</pd-cmd>
+      <pd-out>Error: --since and --after both set the start of the time range; use one or the other</pd-out>
+      <pd-cmd>jlogs --app web --since 1y</pd-cmd>
+      <pd-out>Error: invalid --since value "1y": unknown unit (supported: s, m, h, d, w — e.g. 30m, 2h, 1d, 1w)</pd-out>
+    </pd-cli>
+
+    <pd-section id="file-changes" title="File Changes">
+      <pd-files>
+        <pd-file path="internal/filter/filter.go" change="edit">ParseSince d/w + sign check; new ParseTime and BuildTimeFilter; NewTimeFilterAbsolute uses ParseTime</pd-file>
+        <pd-file path="internal/filter/filter_test.go" change="edit">Tables for d/w, invalid units, plain dates, combination and inverted-range cases with a fixed now</pd-file>
+        <pd-file path="cmd/root.go" change="edit">buildTimeFilter delegates to filter.BuildTimeFilter; flag help, Example block and missing-filter error updated</pd-file>
+        <pd-file path="e2e/e2e_test.go" change="edit">Self-contained stdin tests for --since 1d, plain-date window, --since+--before, conflict/inverted errors; help assertions</pd-file>
+        <pd-file path="README.md" change="edit">Flags table, Quick start, Time filtering section</pd-file>
+        <pd-file path="usage.md" change="edit">Time filtering section, flag reference, verbatim --help copy</pd-file>
+        <pd-file path="todo.md" change="edit">Record the completed work (release process in CLAUDE.md)</pd-file>
+      </pd-files>
+    </pd-section>
+
+    <pd-section id="rejected-alternatives" title="Rejected Alternatives">
+      <md><script type="text/plain">
+- **Hand-written duration tokenizer** (instead of rewriting `d`/`w` to hours and delegating): more code, and it would have to re-implement Go's unit table and fractional handling. The rewrite keeps `time.ParseDuration` as the single source of truth.
+- **Rejecting every `--since` + absolute combination:** simpler, but it throws away the useful "last N, capped at X" window. Q-1 records this as the fallback.
+- **Local-time plain dates:** gives machine-dependent results for agents and `ssh` use (Q-2).
+- **End-of-day semantics for `--before YYYY-MM-DD`:** more "inclusive" for humans, but it makes `--after`/`--before` parse the same string differently. Start-of-day is uniform, and `--after D --before D+1` covers one day exactly.
+- **Adding months/years:** these units have variable length. Out of scope.
+- **Keeping the combination logic in `cmd/root.go`:** it reads package globals and `time.Now()`, so it can't be unit-tested. Moving it to `filter` with an injected `now` fixes that.
+      </script></md>
+    </pd-section>
+
+    <pd-decision id="D-1" title="d/w via rewrite-to-hours, then time.ParseDuration" status="accepted" by="agent"
+      summary="Regex-rewrite Nd/Nw segments to hours and delegate to ParseDuration.">
+      <md><script type="text/plain">
+**Context:** We need `d`/`w` without losing Go's existing duration grammar.
+**Decision:** Use ``regexp.MustCompile(`(\d+(?:\.\d+)?)([dw])`)`` to replace each match with its value in hours (`strconv.FormatFloat(n*24 or n*168, 'f', -1, 64) + "h"`), then call `time.ParseDuration`.
+**Alternatives:** A custom tokenizer (more code); `d`/`w` accepted only as a whole-value suffix (loses `1d12h`).
+**Consequences:** Garbage such as `1dx` still fails inside ParseDuration. The error wrapper supplies the friendly unit list.
+      </script></md>
+    </pd-decision>
+
+    <pd-decision id="D-2" title="Combination rules live in filter.BuildTimeFilter with injected now" status="accepted" by="agent"
+      summary="One testable entry point; cmd passes time.Now().">
+      <md><script type="text/plain">
+**Context:** The silent drop happened in untestable `cmd` code that reads globals.
+**Decision:** Add `filter.BuildTimeFilter(since, after, before string, now time.Time)`. `cmd.buildTimeFilter` wraps it.
+**Consequences:** The missing-filter error text moves into `filter`, and e2e `TestMissingTimeFilter` still matches "time filter is required".
+      </script></md>
+    </pd-decision>
+
+    <pd-decisions></pd-decisions>
+  </pd-tab>
+
+  <pd-tab name="Plan">
+    <pd-section id="summary" title="Summary">
+      <md><script type="text/plain">
+Build each flag fix as a thin end-to-end slice (filter → cmd → e2e → docs), starting with `--since 1d`. Then add plain dates, then the combination rules, and finish with a docs and help-text sync pass.
+      </script></md>
+    </pd-section>
+
+    <pd-dag caption="Execution order"></pd-dag>
+
+    <pd-stepper>
+      <pd-phase n="1" title="Walking skeleton: --since 1d end to end" status="todo"
+                files="internal/filter/filter.go,internal/filter/filter_test.go,cmd/root.go,e2e/e2e_test.go,README.md,usage.md">
+        <md><script type="text/plain">
+Read `docs/tasks/001-time-flag-ergonomics/context.md` first. A Go toolchain is required.
+
+1. `internal/filter/filter.go`: extend `ParseSince` as in D-1. Add a package-level ``var dayWeekRe = regexp.MustCompile(`(\d+(?:\.\d+)?)([dw])`)``, rewrite each match to hours, then call `time.ParseDuration`. Reject `d <= 0`. On error, return `invalid duration %q (supported units: s, m, h, d, w — e.g. 30m, 2h, 1d, 1w)`. **Verify:** it compiles.
+2. `internal/filter/filter_test.go`: extend the `TestParseSince` table with `1d`=24h, `2w`=336h, `1d12h`=36h, `1.5d`=36h, `90m`, plus error rows `1y`, `0s`, `-1h`, `abc`. **Verify:** `go test ./internal/filter/ -run TestParseSince` passes.
+3. `cmd/root.go`: change the `--since` flag help to `Relative time window (e.g. 30m, 2h, 1d, 1w; units s, m, h, d, w)`. **Verify:** `go build -o jlogs . && ./jlogs --help | grep 1d`.
+4. `e2e/e2e_test.go`: add a helper `pm2Line(app string, ts time.Time, msg string) string` that emits a PM2 JSON line (`message`, `timestamp` RFC3339Nano UTC, `type:"out"`, `process_id:0`, `app_name`). Add a helper `runJlogsStdin(t, stdin string, args...)` modelled on `runJlogs` that sets `cmd.Stdin`. Add `TestSinceDays`: entries 20h and 30h old, `--app web --since 1d`. Expect exactly one entry (the 20h one) and exit 0. **Verify:** `go test ./e2e/ -run TestSinceDays -v`.
+5. `README.md` Flags table and `usage.md` flag-reference row for `--since`: add `1d`, `1w`. Add `d` (days) and `w` (weeks) to the "Supported units" sentence in each Time filtering section, with a `--since 1d` example. **Verify:** `grep -n "1d" README.md usage.md`.
+6. Run `gofmt -w . && go build -o jlogs . && go test ./internal/... && go test ./e2e/ -run TestSinceDays`, then commit with "Support d/w units in --since".
+        </script></md>
+      </pd-phase>
+
+      <pd-phase n="2" title="Plain-date --after / --before" status="todo" depends-on="1"
+                files="internal/filter/filter.go,internal/filter/filter_test.go,cmd/root.go,e2e/e2e_test.go,README.md,usage.md">
+        <md><script type="text/plain">
+1. `internal/filter/filter.go`: add `ParseTime(s string) (time.Time, error)`. Try `time.Parse(time.RFC3339, s)`, then `time.ParseInLocation("2006-01-02", s, time.UTC)` (zone per Q-2). On failure, return `invalid time %q (use YYYY-MM-DD or RFC 3339, e.g. 2026-03-13 or 2026-03-13T12:00:00Z)`. Switch `NewTimeFilterAbsolute` to `ParseTime`. **Verify:** it compiles.
+2. `internal/filter/filter_test.go`: add `TestParseTime` with rows `2026-03-13` → `2026-03-13T00:00:00Z`; RFC 3339 with `Z`, `+02:00`, and fractional seconds; error rows `03/13/2026`, `2026-13-01`, `2026-03-13T12:00:00` (no zone). Add a plain-date subtest to `TestNewTimeFilterAbsolute`. **Verify:** `go test ./internal/filter/`.
+3. `cmd/root.go`: change the flag help to `--after`: `Start time: YYYY-MM-DD (midnight UTC) or RFC 3339` and `--before`: `End time: YYYY-MM-DD (midnight UTC) or RFC 3339`. **Verify:** check `./jlogs --help`.
+4. `e2e/e2e_test.go`: add `TestAfterBeforePlainDate`. Pipe entries at `2026-03-12T12:00Z`, `2026-03-13T12:00Z`, `2026-03-14T12:00Z` with `--app web --after 2026-03-13 --before 2026-03-14`, and expect only the 03-13 entry. Add `TestAfterInvalidDate`: `--after 03/13/2026` gives a non-zero exit, and stderr contains `YYYY-MM-DD`. **Verify:** `go test ./e2e/ -run 'PlainDate|InvalidDate' -v`.
+5. `README.md` and `usage.md`, in the Time filtering sections and flag tables: state that `--after`/`--before` accept `YYYY-MM-DD` (midnight UTC) or RFC 3339, and add a plain-date example. **Verify:** grep for `YYYY-MM-DD`.
+6. Run `gofmt -w . && go build -o jlogs . && go test ./internal/...` plus the new e2e tests, then commit with "Accept plain dates in --after/--before".
+        </script></md>
+      </pd-phase>
+
+      <pd-phase n="3" title="Combination rules: BuildTimeFilter" status="todo" depends-on="2"
+                files="internal/filter/filter.go,internal/filter/filter_test.go,cmd/root.go,e2e/e2e_test.go,README.md,usage.md">
+        <md><script type="text/plain">
+1. `internal/filter/filter.go`: add `BuildTimeFilter(since, after, before string, now time.Time) (TimeFilter, error)`, implementing the Solution-tab table:
+   - none set → `a time filter is required. Use --since, --after, or --before.` plus examples `jlogs --app web --since 30m`, `jlogs --app web --since 1d`, `jlogs --app web --after 2026-03-13`.
+   - since + after → `--since and --after both set the start of the time range; use one or the other`.
+   - since → parse, then `After = now.Add(-d)`. Wrap errors as `invalid --since value %q: %w`.
+   - after/before → `ParseTime` each, wrapping errors as `invalid --after value %q: %w` / `invalid --before value %q: %w`.
+   - since + before → both bounds (Q-1).
+   - both bounds set and `After.After(Before)` → `empty time range: start %s is after end %s`, in RFC 3339.
+   **Verify:** it compiles.
+2. `internal/filter/filter_test.go`: add a table-driven `TestBuildTimeFilter` with fixed `now := time.Date(2026,3,13,12,0,0,0,time.UTC)`. Cover every row of the table, including `--since 1h --before 2026-03-13T10:00:00Z` (inverted) and `--since 2h --before 2026-03-13T11:30:00Z` (After=10:00, Before=11:30). **Verify:** `go test ./internal/filter/`.
+3. `cmd/root.go`: reduce `buildTimeFilter()` to `return filter.BuildTimeFilter(sinceFlag, afterFlag, beforeFlag, time.Now())`. **Verify:** `go build`, and `./jlogs --app web` still reports "time filter is required".
+4. `e2e/e2e_test.go`:
+   - `TestSinceWithBefore`: entries at now−3h, now−90m, now−30m, with `--since 2h --before <now−1h RFC3339>`. Expect only the now−90m entry.
+   - `TestSinceWithAfterRejected`: expect a non-zero exit, and stderr contains `cannot` or `use one or the other`.
+   - `TestInvertedRangeRejected`: `--after 2026-03-14 --before 2026-03-13` gives a non-zero exit, and stderr contains `empty time range`.
+   **Verify:** `go test ./e2e/ -run 'SinceWithBefore|SinceWithAfter|InvertedRange|MissingTimeFilter' -v`.
+5. In the `README.md` and `usage.md` Time filtering sections, add a "Combining flags" subsection. Cover: `--since` + `--before` = a capped window; `--since` + `--after` = an error; inverted ranges = an error. Update the missing-filter error transcript in `usage.md` to match the new examples. **Verify:** read both sections.
+6. Run `gofmt -w . && go build -o jlogs . && go test ./internal/...` plus the new e2e tests, then commit with "Combine --since with --before; reject conflicting time flags".
+        </script></md>
+      </pd-phase>
+
+      <pd-phase n="4" title="Help/docs sync and release hygiene" status="todo" depends-on="3"
+                files="cmd/root.go,e2e/e2e_test.go,README.md,usage.md,todo.md">
+        <md><script type="text/plain">
+1. In the `cmd/root.go` `Example:` block, add `# Last day of logs` → `jlogs --app web --since 1d`. Add `# A whole day (plain dates are midnight UTC)` → `jlogs --app web --after 2026-03-13 --before 2026-03-14`. Add `# Last 2 hours, stopping at a fixed time` → `jlogs --app web --since 2h --before "2026-03-13T14:05:00Z"`. Keep the existing RFC 3339 window example. **Verify:** check `./jlogs --help`.
+2. `e2e/e2e_test.go` `TestHelpOutput`: assert that help contains `1d` and `YYYY-MM-DD`. **Verify:** `go test ./e2e/ -run TestHelpOutput`.
+3. `usage.md` "Help output" section: replace the verbatim block with the actual `./jlogs --help` output. Add the same three examples to the `README.md` Quick start. **Verify:** `diff <(./jlogs --help) <(sed -n '/^## Help output/,/^## /p' usage.md …)` or an eyeball comparison. The flags and examples must match.
+4. Sweep the docs: `grep -n "RFC 3339\|s (seconds)\|--since" README.md usage.md cmd/root.go`. No stale "RFC 3339 only" or "s/m/h only" wording may remain.
+5. `todo.md`: add a checked item for the time-flag ergonomics work.
+6. Run `gofmt -w . && go build -o jlogs . && go test ./...`. Report any failures caused only by the absent `testdata/` as environmental, not regressions. Then commit with "Sync time-flag docs and help text". (Tag and push per CLAUDE.md release process at /complete-task time.)
+        </script></md>
+      </pd-phase>
+    </pd-stepper>
+
+    <pd-section id="success-criteria" title="Success Criteria">
+      <md><script type="text/plain">
+- AC-1 and AC-2 pass after Phase 1. AC-3 and AC-4 pass after Phase 2. AC-5, AC-6 and AC-7 pass after Phase 3. AC-8 and AC-9 pass after Phase 4.
+- `gofmt -l .` is empty, `go build` succeeds, and `go test ./internal/...` plus every new e2e test is green.
+- No combination of `--since` / `--after` / `--before` is silently ignored.
+      </script></md>
+    </pd-section>
+  </pd-tab>
+
+  </pd-doc>
+</body>
+</html>

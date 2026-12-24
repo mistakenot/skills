@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>001: per-model-compaction-settings</title>
+  <script src="https://cdn.jsdelivr.net/gh/mistakenot/skills@pd-v0.9.0/pd-components/dist/pd.min.js" defer></script>
+</head>
+<body>
+  <script type="application/json" id="pd-meta">{"id": "001", "name": "per-model-compaction-settings", "status": "planning", "created": "2026-09-28"}</script>
+  <!-- AI: When a PR is created for this work, update pr="pending" below with the PR URL -->
+  <pd-doc title="001: per-model-compaction-settings" status="draft" pr="pending" generated="2026-09-28">
+
+    <pd-tab name="Requirements">
+      <pd-scope></pd-scope>
+
+      <pd-section id="problem" title="Problem">
+        <md><script type="text/plain">
+Auto-compaction triggers when `contextTokens > contextWindow - reserveTokens`, and `compaction.reserveTokens` / `compaction.keepRecentTokens` are single global values. Users who switch between a 200K and a 1M context model in the same session cannot pick one reserve that works for both: `400000` makes the 200K model compact on every turn, while the `16384` default lets the 1M model run to ~984K, close enough to the edge that the summarization request itself can overflow ("Prompt is too long"). GitHub issue [#8133](https://github.com/earendil-works/pi/issues/8133) (also #4471, #5722).
+        </script></md>
+      </pd-section>
+
+      <pd-section id="goals" title="Goals">
+        <md><script type="text/plain">
+- Add `compaction.profiles` to settings.json: a map keyed by model, each entry optionally overriding `reserveTokens` and/or `keepRecentTokens`.
+- Resolve compaction settings for the session's current model at every point compaction reads them (threshold check, pre-response check, auto-compaction, manual `/compact`), falling back per field to the global `compaction.*` values, then to the built-in defaults.
+- A session with no `profiles` behaves exactly as today.
+- Document the setting in `docs/settings.md` and `docs/compaction.md`.
+        </script></md>
+      </pd-section>
+
+      <pd-section id="out-of-scope" title="Out of Scope">
+        <md><script type="text/plain">
+- Per-model `compaction.enabled`: stays global. Profiles override token budgets only, as the issue requests.
+- Per-model `branchSummary.reserveTokens`.
+- A `/settings` UI for editing profiles (the `modelThinkingLevels` selector is not replicated). Profiles are edited in settings.json.
+- Glob/pattern matching of profile keys, or matching by bare model id without provider.
+- Changing how the summary `maxTokens` is derived from `reserveTokens`.
+        </script></md>
+      </pd-section>
+
+      <pd-section id="open-questions" title="Open Questions">
+        <md><script type="text/plain">
+No load-bearing open decisions. Assumptions carried forward:
+
+- [x] **Key format** is `"provider/modelId"`, matching the existing `modelThinkingLevels` setting and the issue's example (`"some-provider/big-model"`). Exact string match only.
+- [x] **Profile fields** are `reserveTokens` and `keepRecentTokens`. `enabled` inside a profile is not part of the type and is ignored.
+- [x] **Which model**: the session's current model (`AgentSession.model`), i.e. the model whose `contextWindow` the threshold is computed against.
+- [x] **Global/project merge**: `profiles` goes through the existing recursive settings merge, so a project profile field overrides the same global profile field, and other fields/keys are kept.
+- [x] **No validation** beyond the existing behavior: like the current global fields, values are read with `??` fallback.
+        </script></md>
+      </pd-section>
+    </pd-tab>
+
+    <pd-tab name="Verification">
+      <pd-section id="test-strategy" title="Test Strategy">
+        <md><script type="text/plain">
+Two layers, no real provider calls:
+
+- **Unit** (`packages/coding-agent/test/settings-manager.test.ts`, vitest): `getCompactionSettings(model)` resolution -- matching profile, non-matching model, no model, partial profile, global+project merge.
+- **Session** (`packages/coding-agent/test/suite/agent-session-compaction.test.ts`, suite harness + faux provider): proves `AgentSession` passes its current model, so the profile changes the threshold decision and the `keepRecentTokens` handed to compaction preparation.
+
+Run each file individually from `packages/coding-agent` with `node "$(git rev-parse --show-toplevel)/node_modules/vitest/dist/cli.js" --run <file>`, then `npm run check` from the repo root. New tests carry a `// #8133` comment.
+        </script></md>
+        <pd-trace caption="Acceptance coverage"></pd-trace>
+      </pd-section>
+
+      <pd-ac id="AC-1" title="Profile reserveTokens drives the threshold for the matching model" phases="1" tests="packages/coding-agent/test/settings-manager.test.ts,packages/coding-agent/test/suite/agent-session-compaction.test.ts">
+        <md><script type="text/plain">
+- Given global `compaction.reserveTokens = 16384` and `compaction.profiles["<provider>/<id>"].reserveTokens = R` for the session's current model
+- When an assistant message reports usage with `totalTokens = contextWindow - R + 1` (above the profile threshold, below the global one)
+- Then threshold auto-compaction runs, and `getCompactionSettings(model).reserveTokens === R`
+        </script></md>
+      </pd-ac>
+
+      <pd-ac id="AC-2" title="Non-matching or absent model uses global values" phases="1,2" tests="packages/coding-agent/test/settings-manager.test.ts,packages/coding-agent/test/suite/agent-session-compaction.test.ts">
+        <md><script type="text/plain">
+- Given a profile only for `other-provider/other-model`
+- When settings are resolved for the session model, or with no model argument
+- Then `reserveTokens` / `keepRecentTokens` equal the global values (or 16384 / 20000 defaults when unset), and the same usage as AC-1 does not trigger compaction
+        </script></md>
+      </pd-ac>
+
+      <pd-ac id="AC-3" title="Partial profile falls back per field" phases="2" tests="packages/coding-agent/test/settings-manager.test.ts">
+        <md><script type="text/plain">
+- Given global `keepRecentTokens = 30000` and a profile setting only `reserveTokens`
+- When settings are resolved for that model
+- Then `reserveTokens` comes from the profile and `keepRecentTokens === 30000`
+        </script></md>
+      </pd-ac>
+
+      <pd-ac id="AC-4" title="Profile keepRecentTokens reaches compaction preparation" phases="2" tests="packages/coding-agent/test/suite/agent-session-compaction.test.ts">
+        <md><script type="text/plain">
+- Given a profile with `keepRecentTokens = K` for the session model
+- When the user runs manual compaction and an extension handles `session_before_compact`
+- Then the event's `preparation.settings.keepRecentTokens === K`
+        </script></md>
+      </pd-ac>
+
+      <pd-ac id="AC-5" title="Project profile merges over global profile" phases="2" tests="packages/coding-agent/test/settings-manager.test.ts">
+        <md><script type="text/plain">
+- Given a global profile `{ reserveTokens: 100000, keepRecentTokens: 40000 }` and a project profile `{ reserveTokens: 200000 }` for the same key
+- When settings are resolved for that model
+- Then `reserveTokens === 200000` and `keepRecentTokens === 40000`
+        </script></md>
+      </pd-ac>
+
+      <pd-ac id="AC-6" title="enabled stays global" phases="2" tests="packages/coding-agent/test/settings-manager.test.ts">
+        <md><script type="text/plain">
+- Given `compaction.enabled = false` and a profile for the model
+- When settings are resolved for that model
+- Then `enabled === false` (profiles never change `enabled`)
+        </script></md>
+      </pd-ac>
+
+      <pd-ac id="AC-7" title="Documented and check-clean" phases="3" tests="">
+        <md><script type="text/plain">
+- Given the implementation is complete
+- When a reader opens `docs/settings.md` and `docs/compaction.md`
+- Then both describe `compaction.profiles` (key format, fields, per-field fallback) with an example, `CHANGELOG.md` has an `### Added` entry under `## [Unreleased]` linking #8133, and `npm run check` reports no errors, warnings, or infos
+        </script></md>
+      </pd-ac>
+
+      <pd-section id="verification-gaps" title="Known Gaps &amp; Risks">
+        <md><script type="text/plain">
+- **Summary output budget scales with the profile.** `generateSummary` uses `maxTokens = min(0.8 * reserveTokens, model.maxTokens)`. A profile with `reserveTokens: 400000` raises the summary cap to the model's own `maxTokens`. This already happens with a large global reserve; the provider cap bounds it. Not changed here.
+- **Mid-run model switch.** Settings are resolved from `this.model` at each read, so a switch is picked up on the next check. The existing "different model" guard in `_checkCompaction` is unchanged; no dedicated test beyond AC-1/AC-2.
+- **No UI.** Profiles are not visible in `/settings`; a typo in a key silently falls back to global values.
+- **Interactive TUI** is not exercised with tmux: no rendering changes.
+        </script></md>
+      </pd-section>
+    </pd-tab>
+
+    <pd-tab name="Solution">
+      <pd-section id="approach" title="Approach">
+        <md><script type="text/plain">
+Resolve per-model values inside `SettingsManager`, the single place compaction settings are read from, and have `AgentSession` pass its current model at the four call sites.
+
+```json
+{
+  "compaction": {
+    "reserveTokens": 16384,
+    "keepRecentTokens": 20000,
+    "profiles": {
+      "some-provider/big-model": { "reserveTokens": 400000 }
+    }
+  }
+}
+```
+
+Resolution trace for `some-provider/big-model` with the settings above: `reserveTokens` = profile 400000; `keepRecentTokens` = profile unset, global 20000; `enabled` = global. For any other model: 16384 / 20000.
+
+The lower-level `compaction/` module (`shouldCompact`, `prepareCompaction`, `generateSummary`) already takes a resolved `CompactionSettings` object and is unchanged. Extensions see the resolved values through `preparation.settings`.
+        </script></md>
+        <pd-api kind="class" name="SettingsManager" lang="ts" path="packages/coding-agent/src/core/settings-manager.ts" caption="Changed surface">
+          <pd-member kind="interface" sig="interface CompactionProfile { reserveTokens?: number; keepRecentTokens?: number }">Per-model overrides; unset fields fall back to the global compaction values.</pd-member>
+          <pd-member kind="field" sig="CompactionSettings.profiles?: Record<string, CompactionProfile>">Keyed by "provider/modelId", same as modelThinkingLevels.</pd-member>
+          <pd-member kind="method" sig="getCompactionReserveTokens(model?: { provider: string; id: string }): number">Profile value, else global, else 16384.</pd-member>
+          <pd-member kind="method" sig="getCompactionKeepRecentTokens(model?: { provider: string; id: string }): number">Profile value, else global, else 20000.</pd-member>
+          <pd-member kind="method" sig="getCompactionSettings(model?: { provider: string; id: string }): { enabled: boolean; reserveTokens: number; keepRecentTokens: number }">Resolved settings for the given model; no argument keeps the global behavior. The return shape does not include profiles.</pd-member>
+        </pd-api>
+        <pd-code lang="ts" path="packages/coding-agent/src/core/settings-manager.ts" caption="Resolution sketch">
+<script type="text/plain">
+getCompactionReserveTokens(model?: { provider: string; id: string }): number {
+	const profile = model ? this.settings.compaction?.profiles?.[`${model.provider}/${model.id}`] : undefined;
+	return profile?.reserveTokens ?? this.settings.compaction?.reserveTokens ?? 16384;
+}
+</script>
+        </pd-code>
+      </pd-section>
+
+      <pd-decision id="D-1" title="Resolve in SettingsManager, not in compaction/" status="accepted" by="agent"
+        summary="Optional model arg on SettingsManager getters; compaction/ stays settings-agnostic.">
+        <md><script type="text/plain">
+**Context:** Four `AgentSession` sites read `getCompactionSettings()`; the `compaction/` module receives a resolved object.
+**Decision:** Add an optional `model` argument to the SettingsManager compaction getters and pass `this.model` from `AgentSession`.
+**Alternatives:** Resolve in `AgentSession` with a private helper (splits settings logic across two files); resolve inside `shouldCompact`/`prepareCompaction` (the module has no model-keyed settings today and extensions call it directly).
+**Consequences:** Mirrors `getModelThinkingLevel(provider, modelId)`; the argument is optional, so existing SDK callers keep global behavior.
+        </script></md>
+      </pd-decision>
+
+      <pd-section id="file-changes" title="File Changes">
+        <pd-files>
+          <pd-file path="packages/coding-agent/src/core/settings-manager.ts" change="edit">Add CompactionProfile type and CompactionSettings.profiles; model-aware reserve/keepRecent getters and getCompactionSettings(model?)</pd-file>
+          <pd-file path="packages/coding-agent/src/core/agent-session.ts" change="edit">Pass this.model to getCompactionSettings at the four call sites (pre-response check, manual compact, _checkCompaction, _runAutoCompaction)</pd-file>
+          <pd-file path="packages/coding-agent/test/settings-manager.test.ts" change="edit">Unit tests for profile resolution, per-field fallback, project merge, enabled stays global (#8133)</pd-file>
+          <pd-file path="packages/coding-agent/test/suite/agent-session-compaction.test.ts" change="edit">Session tests: profile reserve triggers threshold compaction; profile keepRecentTokens reaches preparation.settings (#8133)</pd-file>
+          <pd-file path="packages/coding-agent/docs/settings.md" change="edit">Add compaction.profiles row and example</pd-file>
+          <pd-file path="packages/coding-agent/docs/compaction.md" change="edit">Document per-model profiles in the Settings section</pd-file>
+          <pd-file path="packages/coding-agent/CHANGELOG.md" change="edit">Added entry under [Unreleased] linking #8133</pd-file>
+        </pd-files>
+      </pd-section>
+
+      <pd-section id="rejected-alternatives" title="Rejected Alternatives">
+        <md><script type="text/plain">
+- **Ratio-based reserve** (e.g. `reserveRatio: 0.4` of the context window): solves the reported case with one global value, but it is a new semantic the issue did not ask for and does not let `keepRecentTokens` vary. Can be added later without conflicting with profiles.
+- **Top-level `modelCompaction` map** parallel to `modelThinkingLevels`: splits compaction config across two keys; the issue proposes nesting under `compaction`.
+- **Glob keys** (`"*/big-*"`): extra matching rules and precedence questions with no stated need.
+- **Resolving in `AgentSession`** or inside `compaction/`: see D-1.
+        </script></md>
+      </pd-section>
+
+      <pd-decisions></pd-decisions>
+    </pd-tab>
+
+    <pd-tab name="Plan">
+      <pd-section id="summary" title="Summary">
+        <md><script type="text/plain">
+Add `compaction.profiles` resolution to the `SettingsManager` compaction getters, pass the session's current model from `AgentSession`, prove the threshold end to end first, then add edge-case tests and docs.
+        </script></md>
+      </pd-section>
+
+      <pd-section id="execution-sequence" title="Execution Sequence">
+        <pd-dag caption="Execution order"></pd-dag>
+      </pd-section>
+
+      <pd-section id="phases" title="Phases">
+        <pd-stepper>
+          <pd-phase n="1" title="Walking skeleton: profile reserve drives the threshold" files="packages/coding-agent/src/core/settings-manager.ts,packages/coding-agent/src/core/agent-session.ts,packages/coding-agent/test/settings-manager.test.ts,packages/coding-agent/test/suite/agent-session-compaction.test.ts" status="todo">
+            <md><script type="text/plain">
+Working dir for tests: `packages/coding-agent`. `VT` = `node "$(git rev-parse --show-toplevel)/node_modules/vitest/dist/cli.js" --run`.
+
+1. In `settings-manager.ts`, add `export interface CompactionProfile { reserveTokens?: number; keepRecentTokens?: number }` and `profiles?: Record<string, CompactionProfile>; // keyed by "provider/modelId"` on `CompactionSettings`. **Verify:** type compiles (`npm run check` later).
+2. Change `getCompactionReserveTokens`, `getCompactionKeepRecentTokens`, `getCompactionSettings` to take `model?: { provider: string; id: string }`. Look up `this.settings.compaction?.profiles?.[\`${model.provider}/${model.id}\`]`; return `profile?.X ?? this.settings.compaction?.X ?? default`. `enabled` is unchanged. Keep one lookup helper only if both getters use it; otherwise inline. **Verify:** getters with no argument return the same values as before.
+3. In `agent-session.ts`, pass the model to `getCompactionSettings` at all four sites: `_compactBeforeNextAssistantResponse` (use the local `model`), `compact()` (`this.model`, after the no-model guard), `_checkCompaction` (`this.model ?? undefined`), `_runAutoCompaction` (`this.model ?? undefined`). **Verify:** `grep -n "getCompactionSettings(" src/core/agent-session.ts` shows 4 hits, each with an argument.
+4. Add to `test/settings-manager.test.ts` a `describe("compaction profiles")` with: matching model gets profile `reserveTokens` (AC-1), non-matching model and no-argument get global values (AC-2). Use `SettingsManager.inMemory({...})`. Comment `// #8133`. **Verify:** `VT test/settings-manager.test.ts` passes.
+5. Add to `test/suite/agent-session-compaction.test.ts`: harness with `compaction.profiles[\`${model.provider}/${model.id}\`] = { reserveTokens: R }` (R well above 16384, below `contextWindow`); call `_checkCompaction` with an assistant at `contextWindow - R + 1` tokens; spy on `_runAutoCompaction` and assert it was called with `"threshold"`. Add the negative case with the profile keyed to another model (AC-2). Follow the existing `createAssistant`/internals-cast pattern. Comment `// #8133`. **Verify:** `VT test/suite/agent-session-compaction.test.ts` passes.
+6. Run `npm run check` from the repo root; fix everything. **Verify:** no errors, warnings, or infos.
+7. Commit only these four files: `feat(coding-agent): per-model compaction profiles`.
+            </script></md>
+          </pd-phase>
+          <pd-phase n="2" title="Edge cases: per-field fallback, merge, keepRecentTokens, enabled" files="packages/coding-agent/test/settings-manager.test.ts,packages/coding-agent/test/suite/agent-session-compaction.test.ts" status="todo" depends-on="1">
+            <md><script type="text/plain">
+1. `settings-manager.test.ts`: partial profile (only `reserveTokens`) with global `keepRecentTokens: 30000` resolves `keepRecentTokens === 30000` (AC-3); defaults 16384/20000 when nothing set (AC-2).
+2. `settings-manager.test.ts`: global + project merge -- create global and project settings files in a temp dir (follow the existing `SettingsManager.create(cwd, agentDir)` tests), global profile `{ reserveTokens: 100000, keepRecentTokens: 40000 }`, project profile `{ reserveTokens: 200000 }` for the same key; assert 200000 / 40000 (AC-5). If the project needs `projectTrusted`, pass it as the existing tests do.
+3. `settings-manager.test.ts`: `enabled: false` plus a profile resolves `enabled === false` (AC-6).
+4. `suite/agent-session-compaction.test.ts`: profile `keepRecentTokens: K` for the harness model; extension on `session_before_compact` captures `event.preparation.settings.keepRecentTokens` and returns a summary (copy the "manually compacts using an extension-provided summary" setup); `await harness.session.compact()`; assert captured value `=== K` (AC-4).
+5. All new tests carry `// #8133`. **Verify:** `VT test/settings-manager.test.ts` and `VT test/suite/agent-session-compaction.test.ts` pass; `npm run check` clean.
+6. Commit the two test files: `feat(coding-agent): cover compaction profile fallback and merge`.
+            </script></md>
+          </pd-phase>
+          <pd-phase n="3" title="Docs and changelog" files="packages/coding-agent/docs/settings.md,packages/coding-agent/docs/compaction.md,packages/coding-agent/CHANGELOG.md" status="todo" depends-on="1">
+            <md><script type="text/plain">
+1. `docs/settings.md`: add a `compaction.profiles` row to the compaction table (object, default `-`, "Per-model overrides of `reserveTokens`/`keepRecentTokens` keyed by `"provider/modelId"`; unset fields fall back to the global values") and a short JSON example below the existing one. **Verify:** table renders (column count matches).
+2. `docs/compaction.md` Settings section: add `profiles` to the table and a short paragraph with the 200K/1M example and per-field fallback. **Verify:** reads correctly; mentions `enabled` stays global.
+3. `CHANGELOG.md`: read the whole `## [Unreleased]` section, append to the existing `### Added`: `Added per-model compaction settings via \`compaction.profiles\` keyed by \`provider/modelId\` ([#8133](https://github.com/earendil-works/pi/issues/8133)).` **Verify:** no duplicate subsection.
+4. Commit the three docs files: `docs(coding-agent): document compaction profiles`. Add `closes #8133` to this or the final commit message.
+            </script></md>
+          </pd-phase>
+        </pd-stepper>
+      </pd-section>
+
+      <pd-section id="success-criteria" title="Success Criteria">
+        <md><script type="text/plain">
+- AC-1 through AC-6 pass via `test/settings-manager.test.ts` and `test/suite/agent-session-compaction.test.ts`.
+- AC-7: docs and changelog updated; `npm run check` reports nothing.
+        </script></md>
+      </pd-section>
+    </pd-tab>
+
+  </pd-doc>
+</body>
+</html>

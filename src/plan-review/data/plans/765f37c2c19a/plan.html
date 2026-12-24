@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>065: skill-filter-comma-lists</title>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  <script src="https://cdn.jsdelivr.net/gh/mistakenot/skills@pd-v0.9.0/pd-components/dist/pd.min.js" defer></script>
+  <script type="application/json" id="pd-meta">
+  { "id": "065", "name": "skill-filter-comma-lists", "status": "planning", "created": "2026-09-28" }
+  </script>
+</head>
+<body>
+  <!-- AI: When a PR is created for this work, update pr="pending" below with the PR URL -->
+  <pd-doc title="065: skill-filter-comma-lists" status="draft" pr="pending" generated="2026-09-28"
+          next-prompt="/commit-task 065">
+  <pd-tab name="Requirements">
+
+    <pd-scope></pd-scope>
+
+    <pd-section id="problem" title="Problem">
+      <md><script type="text/plain">
+`auto skill add --skill` is registered as a `StringArrayVar`, so it is repeatable and does **not**
+split on commas. People, and agents especially, write `--skill a,b`. That arrives as one name, `"a,b"`,
+matches nothing, and installs nothing. The failure is reported as
+`skill(s) not found: a,b; available: …` on stderr. That message never says *why* (commas are not
+separators), prints names in a random order, and offers no remediation. To a caller that only reads
+the JSON stdout payload, the failure looks silent.
+      </script></md>
+    </pd-section>
+
+    <pd-section id="goals" title="Goals">
+      <md><script type="text/plain">
+- **Accept comma-separated names.** `--skill a,b`, `--skill a --skill b` and mixes such as
+  `--skill a,b --skill c` all select the same skills. This follows the repo convention for
+  name- and vocabulary-list flags (see D-1).
+- **Normalise the filter** as CLAUDE.md requires: trim, lowercase, drop duplicates (keeping the
+  first-seen order), and match case-insensitively.
+- **Fail fast on unusable filter input** with a hint showing the valid forms: empty names
+  (`--skill ''`, `a,,b`), `'*'` mixed with names, and `--as` combined with more than one name
+  after splitting.
+- **Report unmatched filters clearly and deterministically.** Say whether *none* or only *some* of
+  the requested names matched. Name the missing ones in request order. List the skills the source
+  actually has, sorted, with a count and a cap. Say that nothing was added. Point at
+  `auto skill add <source> --list`.
+- Update the help text, the embedded quickstart, the README and `docs/remote-skills-design.md` to
+  show both forms.
+      </script></md>
+    </pd-section>
+
+    <pd-section id="out-of-scope" title="Out of Scope">
+      <md><script type="text/plain">
+- **`auto skill sync --target`.** It is also a name-list StringArray and appears to ignore unknown
+  names silently, which is a sibling of this bug. Tracked as a follow-up (see Q-1), not changed here.
+- Fuzzy "did you mean" suggestions for misspelled names.
+- A structured JSON error envelope for `add` failures. Every auto-skill command prints errors as
+  plain stderr text via `root.Execute`, and changing that is cross-command work.
+- `--path`, which stays a StringArray because paths may legitimately contain commas.
+- Behaviour of `--plugin`, which already rejects `--skill` outright.
+      </script></md>
+    </pd-section>
+
+    <pd-section id="open-questions" title="Open Questions">
+      <pd-question id="Q-1" status="open" priority="p1" for="user"
+                   title="The zero-match case already fails loudly in code. Is the 'silent' report about something else (e.g. sync --target, or a stdout-only caller)?"
+                   recommendedAnswer="Proceed as planned: split commas and sharpen the not-found error for add. File a separate follow-up bead for sync --target silently ignoring unknown names. Do not change add's stderr/exit-code contract.">
+        <md><script type="text/plain">
+The request says a `--skill` filter that matches nothing "silently matches nothing and installs
+nothing", and asks that we "say so and list what skills the source has". Both codebase agents found
+this is **already** partly true. `applySelection` (`auto-skill/internal/add/add.go:571-582`) exits
+1 with `skill(s) not found: a,b; available: alpha, beta`. Two tests assert it:
+`add_test.go:402` and `cli_integration_test.go:1128`. The planning sandbox has no Go toolchain, so
+this could not be reproduced live.
+
+Possible sources of the "silent" experience:
+1. A caller (an agent or a wrapper script) that reads only the JSON stdout, which is empty on
+   failure, and drops stderr.
+2. An older `auto` binary.
+3. `auto skill sync --target a,b`, which *does* appear to ignore unknown names silently
+   (`sync/plan.go:563`).
+
+If (3) was what bit you, the fix belongs mainly in `sync`, and this plan would need a Phase 5.
+**Lean:** go ahead with `add`, where the comma bug is real and the message improvements are
+worthwhile anyway, and track `sync --target` separately.
+        </script></md>
+      </pd-question>
+
+      <md><script type="text/plain">
+- [x] **Accept commas vs. fail loudly?** The user left this to us, so it is decided as D-1:
+  *accept*. It matches repo convention, and a skill name can never contain a comma, so the split is
+  unambiguous.
+- [x] **Duplicates** (`--skill a,a`) are dropped silently, keeping the first-seen order, and this
+  is documented in the help text. CLAUDE.md allows dedupe when it is explicitly specified. Failing on
+  a harmless repeat would be hostile. See D-3.
+- [x] Names in the error are echoed **normalised** (lowercase, trimmed), because matching is
+  case-insensitive. We assume nobody needs the original casing echoed back.
+      </script></md>
+    </pd-section>
+
+  </pd-tab>
+
+  <pd-tab name="Verification">
+
+    <pd-section id="test-strategy" title="Test Strategy">
+      <md><script type="text/plain">
+Three layers, following the existing auto-skill test layout:
+
+- **Unit** (`auto-skill/internal/add/add_test.go`): table-driven `NormalizeSkillFilter` cases
+  (split, trim, lowercase, dedupe, empty, `*` mixing). `applySelection` / `Run` cases for zero-match,
+  partial-match, capped available list and deterministic ordering, using `makeGitFixture`.
+- **CLI integration** (`auto-skill/internal/cli/cli_integration_test.go`): run the real cobra tree via
+  `runCLI` against `makeAddFixture` sources. Assert exit code, empty stdout on failure, stderr text,
+  and that `skills.yaml`/`lock.json` are unchanged on failure.
+- **E2E** (`harness/tests/skill_remote/test_add_sync.py`): one comma-form add against the scenario's
+  real git remote, proving the built `auto` binary splits the flag end to end.
+
+Gate for every phase: `go build ./...`, `go vet ./...` and `go test ./...` in `auto-skill/` and
+`auto-cli/`, plus `golangci-lint run` where available. The planning sandbox had no Go toolchain, so
+the executor must run these for real.
+      </script></md>
+    </pd-section>
+
+    <pd-section id="acceptance-criteria" title="Acceptance Criteria">
+
+      <pd-ac id="AC-1" title="Comma list installs every named skill" phases="1" tests="auto-skill/internal/cli/cli_integration_test.go">
+        <md><script type="text/plain">
+- **Given** a source containing skills `alpha`, `beta` and `gamma`
+- **When** running `auto skill add <src> --skill alpha,beta`
+- **Then** it exits 0, the JSON `added` array names exactly `alpha` and `beta`, and the result is
+  identical to `--skill alpha --skill beta`
+        </script></md>
+      </pd-ac>
+
+      <pd-ac id="AC-2" title="Mixed forms are normalised and deduped" phases="1" tests="auto-skill/internal/add/add_test.go, auto-skill/internal/cli/cli_integration_test.go">
+        <md><script type="text/plain">
+- **Given** the same source
+- **When** running `auto skill add <src> --skill ' Alpha , beta' --skill beta`
+- **Then** it exits 0 and selects `alpha` and `beta` once each. `NormalizeSkillFilter` returns
+  `["alpha","beta"]` in first-seen order.
+        </script></md>
+      </pd-ac>
+
+      <pd-ac id="AC-3" title="Zero-match filter fails loudly and lists what the source has" phases="3" tests="auto-skill/internal/add/add_test.go, auto-skill/internal/cli/cli_integration_test.go">
+        <md><script type="text/plain">
+- **Given** a source with skills `gamma`, `alpha` and `beta` (discovery order)
+- **When** running `auto skill add <src> --skill delta,epsilon`
+- **Then** it exits 1 with empty stdout, and stderr contains `--skill matched no skills in <src>`,
+  the requested names `delta, epsilon`, `available (3): alpha, beta, gamma` (sorted), a
+  `auto skill add <src> --list` hint, and the repeatable/comma form hint
+- **And** `skills.yaml` and `lock.json` are byte-identical to before the run
+        </script></md>
+      </pd-ac>
+
+      <pd-ac id="AC-4" title="Partial match names only the missing skills and adds nothing" phases="3" tests="auto-skill/internal/add/add_test.go, auto-skill/internal/cli/cli_integration_test.go">
+        <md><script type="text/plain">
+- **Given** the same source
+- **When** running `auto skill add <src> --skill alpha,delta`
+- **Then** it exits 1, and stderr says `1 of 2 requested skills not found in <src>: delta`, lists
+  the available skills, and says `nothing was added`
+- **And** no lock or skills.yaml entry for `alpha` is written
+        </script></md>
+      </pd-ac>
+
+      <pd-ac id="AC-5" title="Not-found message is deterministic and bounded" phases="3" tests="auto-skill/internal/add/add_test.go">
+        <md><script type="text/plain">
+- **Given** a request with several missing names, and a source with more than 50 skills
+- **When** the not-found error is produced repeatedly
+- **Then** missing names appear in request order on every run, and available names are sorted and
+  capped at 50, followed by `… and N more (run --list)`
+        </script></md>
+      </pd-ac>
+
+      <pd-ac id="AC-6" title="Unusable filter input fails fast with a remediation hint" phases="2" tests="auto-skill/internal/add/add_test.go, auto-skill/internal/cli/cli_integration_test.go">
+        <md><script type="text/plain">
+- **When** `--skill ''`, `--skill a,,b`, `--skill '*,alpha'` or `--skill '*' --skill alpha` is passed
+- **Then** it exits 1 before any source fetch, with an `invalid_skill_filter` message that shows
+  `--skill a --skill b` / `--skill a,b` (and, for `*`, says it must be used alone)
+- **When** `--as renamed --skill alpha,beta` is passed
+- **Then** it exits 1 with the existing `--as` conflict error, now counted after splitting
+- **And** `--skill '*'` alone still selects all skills (regression)
+        </script></md>
+      </pd-ac>
+
+      <pd-ac id="AC-7" title="Help, quickstart and spec document both forms" phases="4" tests="auto-skill/internal/cli/cli_integration_test.go">
+        <md><script type="text/plain">
+- **When** reading `auto skill add --help`, `auto skill quickstart`, `auto-skill/README.md` and
+  `docs/remote-skills-design.md`
+- **Then** `--skill` is described as "repeatable or comma-separated; '*' alone for all", and at
+  least one example uses `--skill a,b`
+        </script></md>
+      </pd-ac>
+
+      <pd-ac id="AC-8" title="Built binary splits the flag end to end" phases="4" tests="harness/tests/skill_remote/test_add_sync.py">
+        <md><script type="text/plain">
+- **Given** the `skill_remote` harness scenario's git remote
+- **When** the container runs `auto skill add '<GIT_REMOTE_URL>' --skill deploy-checklist,code-review`
+- **Then** it exits 0 and both skills are rendered, exactly as the repeated-flag form at
+  `test_add_sync.py:106` does
+        </script></md>
+      </pd-ac>
+
+    </pd-section>
+
+    <pd-section id="verification-gaps" title="Known Gaps &amp; Risks">
+      <md><script type="text/plain">
+- **Not reproduced live.** No Go toolchain was available while planning, so the "silent" symptom was
+  inferred from code (see Q-1). The executor should first run the current binary with
+  `--skill a,b` and record the actual output in the PR.
+- **cobra CSV parsing.** `StringSliceVar` parses values with `encoding/csv`, so a stray `"` in a
+  value (e.g. `--skill 'a"b'`) becomes a flag-parse error instead of a not-found error. No valid
+  skill name contains `"`, so this is accepted.
+- **Invalid-name skills selected with `--as`.** Discovered names that fail the name regex can still
+  be selected (and renamed) with `--as`. A directory name that contains a comma could no longer be
+  selected. This edge case is judged negligible and gets no dedicated test.
+- `sync --target` stays unchanged (see Out of Scope and Q-1).
+      </script></md>
+    </pd-section>
+
+  </pd-tab>
+
+  <pd-tab name="Solution">
+
+    <pd-section id="approach" title="Approach">
+      <md><script type="text/plain">
+**One normaliser, one matcher.**
+
+1. **Flag.** `--skill` switches from `StringArrayVar` to `StringSliceVar`, matching the repo
+   convention for name and vocabulary lists (`init --target`, `etl --only`, `reflect --domain`).
+   The help text becomes `skill name filter (repeatable or comma-separated; '*' alone for all)`.
+2. **`add.NormalizeSkillFilter(raw []string) ([]string, error)`** is new in
+   `auto-skill/internal/add/add.go`. It splits each value on `,` again, so library callers get the
+   same behaviour as the CLI and a second split is harmless. It then trims, lowercases and dedupes
+   in first-seen order. It returns `AddError{Code: CodeInvalidSkillFilter}` with a remediation hint
+   for an empty element, or for `*` combined with any name. A lone `*` normalises to `["*"]`.
+3. **CLI.** `add.go` calls `NormalizeSkillFilter` before the `--as` conflict check. That makes the
+   check count real names, fail fast before any network fetch, and pass the normalised slice into
+   `add.Options.Skills`.
+4. **`applySelection`** calls `NormalizeSkillFilter` (idempotent) and matches on the ordered slice
+   rather than a map. When any name is missing, it returns `CodeSkillNotFound` with a message built
+   by a small helper, `notFoundMessage(source, requested, missing, discovered)`:
+        </script></md>
+      <pd-code lang="text" caption="Not-found messages (stderr, exit 1)">
+--skill matched no skills in /src: requested delta, epsilon.
+available (3): alpha, beta, gamma
+nothing was added. Preview with: auto skill add /src --list
+pass several names as --skill a --skill b or --skill a,b
+
+--skill: 1 of 2 requested skills not found in /src: delta.
+available (3): alpha, beta, gamma
+nothing was added. Preview with: auto skill add /src --list
+      </pd-code>
+      <md><script type="text/plain">
+The available names are deduped and sorted, capped at 50, then followed by `… and N more (run --list)`.
+Missing names are listed in request order. The "pass several names" line appears only in the
+zero-match case, where a separator mistake is the likeliest cause. After this change, a raw comma can
+reach the matcher only through a direct library call, and the split already handles that.
+
+Output contract unchanged: failure → plain text on stderr, empty stdout, exit 1 (`root.Execute`).
+      </script></md>
+    </pd-section>
+
+    <pd-section id="file-changes" title="File Changes">
+      <pd-files>
+        <pd-file path="auto-skill/internal/cli/add.go" change="edit">--skill becomes StringSliceVar with new help text; call add.NormalizeSkillFilter before the --as check; pass the normalised slice.</pd-file>
+        <pd-file path="auto-skill/internal/add/add.go" change="edit">Add CodeInvalidSkillFilter, NormalizeSkillFilter and notFoundMessage; applySelection uses the ordered slice and gives deterministic zero-match/partial-match messages.</pd-file>
+        <pd-file path="auto-skill/internal/add/add_test.go" change="edit">Table tests for NormalizeSkillFilter; zero-match, partial, ordering and cap tests; extend TestSkillFilterMatchNothing.</pd-file>
+        <pd-file path="auto-skill/internal/cli/cli_integration_test.go" change="edit">Comma-form add, mixed and dedupe, invalid-filter fail-fast, --as after split, no writes on failure, --help text.</pd-file>
+        <pd-file path="auto-skill/internal/cli/root.go" change="edit">Quickstart: add a --skill a,b example next to the existing --skill handoff line.</pd-file>
+        <pd-file path="auto-skill/README.md" change="edit">Show the comma and repeatable forms in the add example.</pd-file>
+        <pd-file path="docs/remote-skills-design.md" change="edit">--skill spec (lines ~676, 714-720, 853-880, 1278): repeatable or comma-separated, '*' alone, new not-found wording.</pd-file>
+        <pd-file path="harness/tests/skill_remote/test_add_sync.py" change="edit">E2E: comma-form add of two skills against GIT_REMOTE_URL.</pd-file>
+      </pd-files>
+    </pd-section>
+
+    <pd-section id="decisions-authored" title="Design Decisions">
+      <pd-decision id="D-1" title="Accept comma-separated --skill values (not just fail loudly)" status="accepted" by="author"
+        summary="StringSliceVar plus explicit split in the normaliser; matches the repo's name/vocabulary-list convention.">
+        <md><script type="text/plain">
+**Context:** The user left this choice to us.
+**Decision:** Accept commas.
+**Rationale:**
+1. **Repo convention.** Of 18 list flags, the vocabulary and name lists (`init --target`,
+   `etl --only`, `reflect --domain` ×6) use `StringSliceVar`. `StringArrayVar` is kept for free text
+   and paths.
+2. **Unambiguous.** The name regex `^[a-z0-9]+(?:-[a-z0-9]+)*$` forbids commas.
+3. **Agents.** Agents reliably produce comma lists, and a loud error would still cost them a retry.
+
+**Alternatives:** Fail loudly with a hint (rejected: it makes the user do work the tool can do
+safely). Split by hand while keeping `StringArrayVar` (rejected: it diverges from the flag-type
+convention and hides the behaviour from `--help`'s type column).
+**Consequences:** `--skill` values go through cobra's CSV reader, so a stray `"` becomes a
+flag-parse error.
+        </script></md>
+      </pd-decision>
+
+      <pd-decision id="D-2" title="'*' must be used alone; empty names are errors" status="accepted" by="author"
+        summary="One filter mode at a time (CLAUDE.md); an empty element must never widen the selection.">
+        <md><script type="text/plain">
+Today `--skill '*' --skill x` treats `*` as a literal name and fails as not-found. A trailing comma
+(`a,`) or `--skill ''` produces an empty name. Silently dropping empties risks `--skill ''`
+normalising to *no filter*, which means install **everything**. Both cases are therefore
+`invalid_skill_filter` usage errors that show the valid forms, following CLAUDE.md's "one filter
+mode at a time" and fail-fast rules.
+        </script></md>
+      </pd-decision>
+
+      <pd-decision id="D-3" title="Duplicate names are deduped, not rejected" status="accepted" by="author"
+        summary="Explicitly specified dedupe (first-seen order), documented in help — CLAUDE.md permits it when stated.">
+        <md><script type="text/plain">
+CLAUDE.md treats duplicates in normalised sets as errors *unless dedupe is explicitly specified*. We
+specify it. `--skill a,b --skill a` is a natural result of mixing the two forms and is harmless, and
+the current map already dedupes silently. The dedupe keeps first-seen order, so the error output is
+deterministic.
+        </script></md>
+      </pd-decision>
+
+      <pd-decision id="D-4" title="Cap the available list at 50 and sort it" status="accepted" by="author"
+        summary="Large mono-repos can hold hundreds of skills; point at --list for the full set.">
+        <md><script type="text/plain">
+An uncapped list turns one stderr line into a wall of text for large sources. `--list` already gives
+the full, structured preview, so the error shows a sorted top 50 plus `… and N more (run --list)`.
+        </script></md>
+      </pd-decision>
+    </pd-section>
+
+    <pd-section id="rejected-alternatives" title="Rejected Alternatives">
+      <md><script type="text/plain">
+- **Fail loudly on any comma instead of splitting.** Safe, but it pushes work onto the caller that
+  the tool can do unambiguously (D-1).
+- **Validate each filter value against the skill-name regex.** This would reject `--skill My_Skill`,
+  which today legitimately selects an invalid-named discovered skill for renaming with `--as`. The
+  not-found message already covers bad names.
+- **Structured JSON error on stdout for `add`.** It would break the repo-wide contract that stdout
+  carries only success payloads. It is cross-command work, so it is out of scope.
+- **Fuzzy "did you mean" suggestions.** Nice to have, but not requested. The sorted available list
+  covers the need.
+- **Fix `sync --target` in the same task.** It is a different command with a different code path, so
+  it is tracked separately (Q-1).
+      </script></md>
+    </pd-section>
+
+    <pd-section id="decisions" title="Decision Log">
+      <pd-decisions></pd-decisions>
+    </pd-section>
+
+  </pd-tab>
+
+  <pd-tab name="Plan">
+
+    <pd-section id="summary" title="Summary">
+      <md><script type="text/plain">
+Phase 1 is a walking skeleton. It switches the flag to `StringSliceVar`, adds a minimal
+`NormalizeSkillFilter`, and proves `--skill a,b` installs both skills through the real cobra tree.
+Phase 2 adds the fail-fast usage errors, Phase 3 rewrites the not-found message, and Phase 4 updates
+the docs and adds the Docker E2E.
+      </script></md>
+    </pd-section>
+
+    <pd-section id="execution-sequence" title="Execution Sequence">
+      <pd-dag caption="Phase dependency DAG. Phases 2 and 3 both edit add/add.go, so they run serially."></pd-dag>
+    </pd-section>
+
+    <pd-section id="phases" title="Phases">
+      <pd-stepper>
+
+        <pd-phase n="1" title="Walking skeleton: comma split, CLI to selection, one E2E-style CLI test green"
+                  files="auto-skill/internal/cli/add.go, auto-skill/internal/add/add.go, auto-skill/internal/add/add_test.go, auto-skill/internal/cli/cli_integration_test.go"
+                  status="todo">
+          <md><script type="text/plain">
+- **Reproduce first.** Build `auto-cli` (`go build -o /tmp/auto ./cmd/auto`), run
+  `auto skill add <fixture> --skill alpha,beta`, and note the exact stderr and exit code for the PR
+  body (answers Q-1's evidence gap).
+- **add/add.go:** add `NormalizeSkillFilter(raw []string) []string` for the happy path: split on
+  `,`, trim, lowercase, and dedupe in first-seen order. `applySelection` calls it and matches on the
+  ordered slice. The current not-found message stays for now. Verify: table test in `add_test.go`
+  (`"a,b"`, `" A , b"`, `["a,b","a"]`) → expected slices.
+- **cli/add.go:** switch to `StringSliceVar`, set help to `skill name filter (repeatable or
+  comma-separated; '*' alone for all)`, and pass the normalised slice to `add.Options`. Verify:
+  `go build ./...`.
+- **cli_integration_test.go:** `TestAddSkillCommaList` runs `add <fixture> --skill alpha,beta` →
+  exit 0, `added` lists both (AC-1), and a mixed/dedupe variant (AC-2).
+- **Verify:** `go build ./... && go vet ./... && go test ./...` in `auto-skill/` and `auto-cli/`;
+  `golangci-lint run` if available. Existing `TestSkillFilterMatchNothing` and `TestAddSkillNotFound`
+  still pass. **Commit.**
+          </script></md>
+        </pd-phase>
+
+        <pd-phase n="2" title="Fail-fast invalid filter input and --as after split"
+                  files="auto-skill/internal/cli/add.go, auto-skill/internal/add/add.go, auto-skill/internal/add/add_test.go, auto-skill/internal/cli/cli_integration_test.go"
+                  depends-on="1" status="todo">
+          <md><script type="text/plain">
+- **add/add.go:** add `CodeInvalidSkillFilter = "invalid_skill_filter"`. `NormalizeSkillFilter`
+  now returns `([]string, error)`: an empty element → an error naming the valid forms; `*` alongside
+  any name → `'*' selects all skills and must be used alone`. Verify: table-test error cases.
+- **cli/add.go:** call `NormalizeSkillFilter` before the `--as` check, returning
+  `ExitError{1, err}` on error. Rewrite the `--as` check to use the normalised length / `["*"]`.
+  Verify: `go build ./...`.
+- **cli_integration_test.go:** cases for `''`, `a,,b`, `'*,alpha'`, `'*' + alpha`, and
+  `--as x --skill a,b` → exit 1 with a hint and no network or fs writes. A `'*'`-alone regression
+  case (AC-6).
+- **Verify:** build + vet + test as Phase 1. **Commit.**
+          </script></md>
+        </pd-phase>
+
+        <pd-phase n="3" title="Deterministic zero-match / partial-match not-found message"
+                  files="auto-skill/internal/add/add.go, auto-skill/internal/add/add_test.go, auto-skill/internal/cli/cli_integration_test.go"
+                  depends-on="2" status="todo">
+          <md><script type="text/plain">
+- **add/add.go:** add `notFoundMessage(source string, requested, missing []string, discovered
+  []discovery.Discovered) string` producing the two formats in the Solution tab. It uses sorted,
+  deduped available names capped at 50 plus `… and N more (run --list)`, the `--list` hint, and the
+  separator hint only for zero-match. `applySelection` collects `missing` in request order and passes
+  `opts.Source`. Verify: unit tests for zero-match, partial-match, ordering stable across 20 runs, and
+  the cap with 60 fixtures (AC-3, AC-4, AC-5).
+- **add_test.go:** extend `TestSkillFilterMatchNothing` to assert `matched no skills` + `--list`.
+- **cli_integration_test.go:** zero-match and partial-match runs assert exit 1, empty stdout, the
+  stderr substrings, and that `skills.yaml`/`lock.json` are byte-identical before and after.
+- **Verify:** build + vet + test. **Commit.**
+          </script></md>
+        </pd-phase>
+
+        <pd-phase n="4" title="Docs, quickstart and harness E2E"
+                  files="auto-skill/internal/cli/root.go, auto-skill/README.md, docs/remote-skills-design.md, harness/tests/skill_remote/test_add_sync.py, auto-skill/internal/cli/cli_integration_test.go"
+                  depends-on="3" status="todo">
+          <md><script type="text/plain">
+- **root.go:** add a quickstart example `auto skill add <src> --skill a,b` next to `--skill handoff`
+  (~line 310).
+- **README.md:** show both forms in the add example.
+- **docs/remote-skills-design.md:** update lines ~676, 714-720, 853-880 and 1278 to "repeatable or
+  comma-separated; '*' alone", and add the new not-found wording. Then run `auto doc fix` (if
+  available) to refresh freshness tags.
+- **cli_integration_test.go:** assert that `add --help` contains `comma-separated` (AC-7).
+- **harness test_add_sync.py:** add `test_add_comma_list` with
+  `--skill deploy-checklist,code-review` → `r.ok`, and both skills are rendered (AC-8). Verify:
+  `cd harness && uv run pytest tests/skill_remote -k comma`.
+- **Verify:** Go build + vet + test; harness test green. **Commit.**
+          </script></md>
+        </pd-phase>
+
+      </pd-stepper>
+    </pd-section>
+
+    <pd-section id="success-criteria" title="Success Criteria">
+      <md><script type="text/plain">
+- AC-1 and AC-2 pass after Phase 1; AC-6 after Phase 2; AC-3, AC-4 and AC-5 after Phase 3;
+  AC-7 and AC-8 after Phase 4.
+- The full `go test ./...` suites for `auto-skill` and `auto-cli` are green, and the harness
+  `skill_remote` scenario is green.
+- The PR body records the Phase 1 reproduction output (current behaviour for `--skill a,b`).
+      </script></md>
+    </pd-section>
+
+  </pd-tab>
+  </pd-doc>
+</body>
+</html>

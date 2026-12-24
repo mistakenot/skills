@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>004: ts-alias-reexport-resolution</title>
+  <script src="https://cdn.jsdelivr.net/gh/mistakenot/skills@pd-v0.9.0/pd-components/dist/pd.min.js" defer></script>
+</head>
+<body>
+  <!-- AI: When a PR is created for this work, update pr="pending" below with the PR URL -->
+  <pd-doc title="004: ts-alias-reexport-resolution" status="draft" pr="pending" generated="2026-09-28">
+<script type="application/json" id="pd-meta">
+{"id": "004", "name": "ts-alias-reexport-resolution", "status": "planning", "created": "2026-09-28"}
+</script>
+
+<pd-tab name="Requirements">
+  <pd-scope></pd-scope>
+
+  <pd-section id="problem" title="Problem">
+    <md><script type="text/plain">
+`autograph code graph` drops two common TypeScript dependency patterns without any warning. (1) Imports through `tsconfig.json` path aliases (`@/utils/format`, both static and `import()`) produce no edge in real projects. One project captured only ~40% of its edges, and 274 of 1,342 files were orphans. (2) Barrel re-exports (`export { X } from './W'`, `export type {…} from`, `export * from`) produce no edge, so `index.ts` files look disconnected.
+
+**Root causes found while planning** (see `context.md`):
+- **Re-exports:** the ast-grep patterns use a literal `"$_"`, which matches only **double-quoted** specifiers. All fixtures use double quotes, so the tests never caught it. Confirmed with ast-grep 0.45.3.
+- **Aliases:** the resolver already maps `paths`, and the scanner does find `'@/utils/format'`. But `tsconfig.json` is parsed with strict `encoding/json`, and any parse failure is swallowed. A tsconfig with comments or trailing commas (valid for `tsc`, common in real projects) therefore silently disables **every** alias. `extends`, `references` (the Vite split `tsconfig.app.json`) and `baseUrl`-only resolution are also ignored. Nothing reports unresolved imports, which is why the drop is "silent".
+    </script></md>
+  </pd-section>
+
+  <pd-section id="goals" title="Goals">
+    <md><script type="text/plain">
+- Re-exports produce `import_kind: "reexport"` edges regardless of quote style: `export {…} from`, `export type {…} from`, `export * from`, `export * as ns from`.
+- `tsconfig.json` is read the way `tsc` reads it: comments and trailing commas allowed, the `extends` chain followed, `baseUrl` and `paths` resolved relative to the config that declares them.
+- `paths` matching follows TypeScript semantics: exact keys, a `*` with prefix and suffix, longest prefix wins, and multiple targets are tried in order.
+- `baseUrl` without `paths` resolves non-relative specifiers against `baseUrl` when a matching project file exists.
+- Aliases declared in referenced configs (Vite-style `references`) are honoured (see Q-1).
+- Resolution failures are no longer silent. An unreadable tsconfig and a summary of unresolved relative or alias imports go to **stderr**. Stdout JSON stays unchanged and parseable.
+- The exact bug-report repro becomes a checked-in regression fixture.
+    </script></md>
+  </pd-section>
+
+  <pd-section id="out-of-scope" title="Out of Scope">
+    <md><script type="text/plain">
+- Per-directory / monorepo tsconfig selection (choosing a different tsconfig per file based on `include`). One root config plus its `extends` and `references` only. Task 001 deferred this too.
+- ESM `.js`-suffixed specifiers that map to `.ts` sources (`import './foo.js'` → `foo.ts`), `moduleSuffixes`, `package.json` `exports`/`imports` (`#internal`), and `rootDirs`.
+- Running TypeScript's own resolver or a Node library such as `tsconfig-paths` (see Rejected Alternatives).
+- Changing the JSON output schema or exit codes.
+- JavaScript-only (`.js`/`.jsx`) file discovery.
+    </script></md>
+  </pd-section>
+
+  <pd-section id="open-questions" title="Open Questions">
+    <pd-question id="Q-1" status="open" priority="p2" for="user"
+                 title="Should aliases from tsconfig `references` (Vite's tsconfig.app.json) be honoured, and how?"
+                 recommendedAnswer="Yes: union the paths from the root config (after extends) with those of each referenced config (after its extends), root first then references in declaration order; first matching mapping wins. No per-file include matching.">
+      <md><script type="text/plain">
+Vite and shadcn-style projects ship a "solution" `tsconfig.json` with `"files": []` and `references` to `tsconfig.app.json`. Often the `paths` live only in the referenced file, which also usually has comments. Strictly, `tsc` applies each referenced project's `paths` only to files in that project's `include`. Modelling `include` globs is real work that Task 001 deferred.
+
+Options: (a) ignore references (Vite users keep losing aliases); (b) union all referenced `paths`, root first (recommended, cheap, correct for the common one-app case); (c) full per-file project selection by `include` (most correct, much bigger). The answer changes the loader design and AC-4.
+      </script></md>
+    </pd-question>
+    <md><script type="text/plain">
+Assumptions I'm proceeding on (non-gating):
+
+- [x] The minimal repro in the report (plain-JSON tsconfig, `"@/*": ["./src/*"]`, `baseUrl: "."`) most likely **already resolves** on current code, since `TestAliasResolve` covers the equivalent. The reporter's real project probably has a JSONC or `extends`/`references` tsconfig. Phase 1 still checks in the exact repro as a regression test and fixes whatever it exposes. (No Go toolchain was available while planning, so this could not be run end to end.)
+- [x] Unresolved-import diagnostics go to stderr as a summary (count plus a few samples), and the exit code stays 0. Unresolved imports are facts about the user's code, not autograph validation errors.
+- [x] `extends` with a package specifier (e.g. `@tsconfig/strictest/tsconfig.json`) is resolved best-effort from `<root>/node_modules`. If it isn't found, it is skipped with a stderr warning.
+- [x] JSONC is handled by a small string-aware stripper in-repo (no new Go dependency). See D-1.
+- [x] Re-exports keep `import_kind: "reexport"`, including `export type … from`. A dedupe collision with an import of the same path keeps the first kind, as today.
+    </script></md>
+  </pd-section>
+</pd-tab>
+
+<pd-tab name="Verification">
+  <pd-section id="test-strategy" title="Test Strategy">
+    <md><script type="text/plain">
+Standard `go test ./...` in `auto-graph/`, three layers:
+
+- **Unit (resolver, no ast-grep):** a new `tsconfig_test.go` covers JSONC stripping, the `extends` chain, `references` union and per-config base dirs. `typescript_test.go` covers mapping semantics (exact, suffix, multi-target, longest prefix) and `baseUrl`-only resolution, using small fixtures under `testdata/fixtures/`.
+- **Scanner (needs ast-grep, skips via `requireAstGrep`):** single-quoted re-export fixture covering all four `export … from` forms; the double-quoted fixture keeps passing.
+- **CLI integration (`code_graph_test.go`):** run the `code graph` command on the exact bug-report repro fixture. Assert the edge set, and assert that stderr carries warnings while stdout stays valid JSON.
+- **Regression:** the existing e2e goldens (`sample-project` json/dot/mermaid, `go-sample-project`) must stay byte-identical. `go vet ./...` must be clean.
+    </script></md>
+  </pd-section>
+
+  <pd-mermaid caption="Coverage layers">
+flowchart LR
+  U1[tsconfig_test.go<br/>JSONC / extends / references] --> I[code_graph_test.go<br/>bug-report repro]
+  U2[resolver typescript_test.go<br/>mapping semantics / baseUrl] --> I
+  S[scanner typescript_test.go<br/>single-quote re-exports] --> I
+  I --> E[e2e goldens unchanged]
+  </pd-mermaid>
+
+  <pd-section id="acceptance-criteria" title="Acceptance Criteria">
+    <pd-trace caption="Acceptance coverage"></pd-trace>
+
+    <pd-ac id="AC-1" title="Bug-report repro produces alias edges" phases="1" tests="auto-graph/internal/cli/code_graph_test.go">
+      <md><script type="text/plain">
+- **Given** fixture `testdata/fixtures/alias-repro/`, a verbatim copy of the report (tsconfig `baseUrl: "."`, `"@/*": ["./src/*"]`; `src/routes/dashboard.tsx` with a single-quoted `import … from '@/utils/format'`, `'../components/Header'`, and `await import('@/utils/format')`)
+- **When** `autograph code graph <fixture>` runs
+- **Then** the JSON contains `src/routes/dashboard.tsx → src/utils/format.ts` (`raw: "@/utils/format"`) and `→ src/components/Header.tsx`
+      </script></md>
+    </pd-ac>
+
+    <pd-ac id="AC-2" title="Single-quoted re-exports produce reexport edges" phases="1" tests="auto-graph/internal/scanner/typescript_test.go,auto-graph/internal/cli/code_graph_test.go">
+      <md><script type="text/plain">
+- **Given** `src/client/my-feature/index.ts` with `export { Widget } from './Widget'`, `export type { WidgetProps } from './Widget'`, `export * from './widget.utils'`, and `export * as ns from './widget.utils'` (in a scanner fixture)
+- **When** the graph is built
+- **Then** there are edges `index.ts → Widget.tsx` and `index.ts → widget.utils.ts`, each with `import_kind: "reexport"`
+- **And** the existing double-quoted `TestReexport` / `TestAllImportStyles` still pass
+      </script></md>
+    </pd-ac>
+
+    <pd-ac id="AC-3" title="JSONC tsconfig is parsed" phases="2" tests="auto-graph/internal/resolver/tsconfig_test.go">
+      <md><script type="text/plain">
+- **Given** a tsconfig with `//` line comments, `/* */` block comments, trailing commas in objects and arrays, and a string value containing `//` or `/*` (e.g. `"https://x"`)
+- **When** the resolver loads it
+- **Then** the `paths` aliases resolve, and the string values are preserved byte-for-byte
+      </script></md>
+    </pd-ac>
+
+    <pd-ac id="AC-4" title="extends and references are followed" phases="2" tests="auto-graph/internal/resolver/tsconfig_test.go">
+      <md><script type="text/plain">
+- **Given** `tsconfig.json` `extends: "./configs/base.json"`, where base declares `paths: {"@/*": ["../src/*"]}` with no `baseUrl`
+- **When** resolving `@/x`
+- **Then** it maps to `src/x.ts` (targets relative to the **declaring** config), and a child config's `paths` replaces the parent's wholesale
+- **And given** a Vite-style `tsconfig.json` (`files: []`, `references: [{path: "./tsconfig.app.json"}]`) whose JSONC app config holds `paths`, `@/x` resolves (per Q-1)
+- **And** an `extends` cycle or a missing file produces a warning, not a hang or a crash
+      </script></md>
+    </pd-ac>
+
+    <pd-ac id="AC-5" title="paths matching follows TypeScript semantics" phases="2" tests="auto-graph/internal/resolver/typescript_test.go">
+      <md><script type="text/plain">
+- Exact key `"config"` matches only `config`, not `config-extra`
+- `"@icons/*.svg"`-style suffix keys match only when the suffix matches
+- `"@/*": ["./gen/*", "./src/*"]` falls back to the second target when the first doesn't exist
+- The longest matching prefix wins (`@utils/*` over `@/*`, as today)
+      </script></md>
+    </pd-ac>
+
+    <pd-ac id="AC-6" title="baseUrl without paths resolves project files" phases="2" tests="auto-graph/internal/resolver/typescript_test.go">
+      <md><script type="text/plain">
+- **Given** tsconfig `baseUrl: "src"` and no `paths`
+- **When** resolving `utils/format` from any file
+- **Then** it resolves to `src/utils/format.ts`, while `react` (no matching file) stays external
+      </script></md>
+    </pd-ac>
+
+    <pd-ac id="AC-7" title="Resolution failures are reported on stderr, stdout stays clean" phases="3" tests="auto-graph/internal/cli/code_graph_test.go">
+      <md><script type="text/plain">
+- **Given** an unparseable tsconfig (for example truncated JSON)
+- **When** `code graph` runs
+- **Then** stderr has `warning: could not parse <path>: … — path aliases disabled; check the file with tsc --showConfig`
+- **Given** relative or alias imports that don't resolve to a project file
+- **Then** stderr has `warning: N imports could not be resolved to project files` plus up to 10 `file:line 'spec'` samples
+- **And** stdout parses as the unchanged JSON graph, exit code 0, and bare/external packages are **not** counted
+      </script></md>
+    </pd-ac>
+
+    <pd-ac id="AC-8" title="No regressions" phases="1,2,3" tests="auto-graph/e2e/e2e_test.go">
+      <md><script type="text/plain">
+- `go build ./... && go vet ./... && go test ./...` pass in `auto-graph/`
+- The `sample-project` and `go-sample-project` goldens are unchanged. The Go graph emits no new stderr warnings.
+      </script></md>
+    </pd-ac>
+  </pd-section>
+
+  <pd-section id="verification-gaps" title="Known Gaps &amp; Risks">
+    <md><script type="text/plain">
+- We have no copy of the reporter's real tsconfig. If their aliases fail for a reason not covered here, the new stderr summary will name the unresolved specifiers, which turns the next report into a one-liner.
+- `references` union (Q-1) can over-resolve: an alias from `tsconfig.node.json` could apply to app files. This is harmless in practice (edges only appear when a real file exists).
+- Scanner tests need ast-grep; CI without it skips them. The CLI repro test also needs ast-grep and uses the same skip helper.
+- ast-grep's inline-rule CLI (`scan --inline-rules`) is assumed available (verified on 0.45.3). `autograph doctor` does not pin a minimum version.
+    </script></md>
+  </pd-section>
+</pd-tab>
+
+<pd-tab name="Solution">
+  <pd-section id="approach" title="Approach">
+    <md><script type="text/plain">
+**Scanner:** remove the three quote-sensitive `export … from "$_"` patterns. Replace them with one ast-grep **inline rule**, run per language (`TypeScript`, `Tsx`) via `ast-grep scan --inline-rules <yaml> --json=stream`:
+
+```yaml
+id: ts-reexport
+language: TypeScript
+rule: { kind: export_statement, has: { field: source, kind: string } }
+```
+
+It matches every `export … from` form in either quote style. The existing quote-agnostic `reFromClause` extracts the specifier. `runPattern` is generalised so it can take `run -p` or `scan --inline-rules` args. Output parsing is shared.
+
+**Resolver:** a new `tsconfig.go` owns config loading:
+1. `stripJSONC`: a string-aware pass that drops `//` and `/* */` comments and trailing commas before `}`/`]`.
+2. `loadConfig(path, visited)`: parse `extends` (a string or an array), `compilerOptions.baseUrl` and `paths`, and `references[].path`. `extends` is resolved relative to the config's directory, or from `<root>/node_modules/<spec>` (probing `.json` and `/tsconfig.json`). Children override `baseUrl`/`paths` wholesale. A `visited` set guards against cycles.
+3. Each mapping records the **absolute base dir** it resolves against: the declaring config's `baseUrl`, or else the declaring config's directory.
+4. `references` configs are loaded the same way and their mappings appended after the root's (Q-1).
+5. Every problem becomes a warning string, never an error.
+
+`TypeScriptResolver` keeps its `Resolve` signature. Mappings become `{prefix, suffix, exact, targets, baseDir}`. Matching follows TypeScript: exact keys match exactly, otherwise prefix+suffix, and the longest prefix wins. If no mapping matches and a `baseUrl` is set, `<baseUrl>/<spec>` is probed and returns a path only if a file exists (otherwise external). The resolver gains `Warnings() []string`.
+
+**CLI:** `runCodeGraph` prints the resolver warnings to `cmd.ErrOrStderr()`. `buildGraph` also returns the list of unresolved non-external imports (a source file:line plus the raw spec); `runCodeGraph` prints a capped summary to stderr **after** writing stdout. JSON output and exit codes are unchanged.
+    </script></md>
+  </pd-section>
+
+  <pd-mermaid caption="Resolution flow after the fix">
+flowchart TD
+  T[tsconfig.json] -->|stripJSONC| P[parse]
+  P -->|extends chain| M[mappings + baseDir per declaring config]
+  P -->|references| R[referenced configs] -->|extends chain| M
+  S[scanner: import / import() / require / export-from rule] --> RES{Resolve}
+  M --> RES
+  RES -->|relative| F[probe file]
+  RES -->|paths match| F
+  RES -->|baseUrl probe| F
+  F -->|found| E[edge]
+  F -->|not found| W[unresolved → stderr summary]
+  RES -->|bare, no file| X[external, skipped]
+  </pd-mermaid>
+
+  <pd-api kind="module" name="resolver (TypeScript)" lang="go" path="auto-graph/internal/resolver/tsconfig.go" caption="New/changed surface">
+    <pd-member kind="func" sig="stripJSONC(data []byte) []byte">Removes comments and trailing commas outside string literals.</pd-member>
+    <pd-member kind="func" sig="loadTSConfigTree(projectRoot string) (mappings []pathMapping, baseURLDir string, warnings []string)">Root config + extends chain + references; never fails.</pd-member>
+    <pd-member kind="method" sig="(*TypeScriptResolver) Warnings() []string">Config-loading diagnostics for the CLI to print on stderr.</pd-member>
+  </pd-api>
+
+  <pd-section id="file-changes" title="File Changes">
+    <pd-files>
+      <pd-file path="auto-graph/internal/scanner/typescript.go" change="edit">Replace quote-sensitive re-export patterns with an inline export_statement rule; generalise the ast-grep runner</pd-file>
+      <pd-file path="auto-graph/internal/scanner/typescript_test.go" change="edit">Single-quoted re-export test (all four forms)</pd-file>
+      <pd-file path="auto-graph/testdata/fixtures/single-quote-reexports/" change="add">Barrel fixture using single quotes</pd-file>
+      <pd-file path="auto-graph/testdata/fixtures/alias-repro/" change="add">Verbatim bug-report repro (tsconfig, dashboard.tsx, format.ts, Header.tsx, my-feature barrel)</pd-file>
+      <pd-file path="auto-graph/internal/cli/code_graph.go" change="edit">Print resolver warnings and the unresolved-import summary to stderr; buildGraph returns unresolved list</pd-file>
+      <pd-file path="auto-graph/internal/cli/code_graph_test.go" change="edit">Repro integration test; stderr-diagnostics test</pd-file>
+      <pd-file path="auto-graph/internal/resolver/tsconfig.go" change="add">JSONC stripping, extends/references loading, per-config base dirs, warnings</pd-file>
+      <pd-file path="auto-graph/internal/resolver/tsconfig_test.go" change="add">Loader unit tests</pd-file>
+      <pd-file path="auto-graph/internal/resolver/typescript.go" change="edit">Use the loader; TS-accurate pattern matching; baseUrl-only probing; Warnings()</pd-file>
+      <pd-file path="auto-graph/internal/resolver/typescript_test.go" change="edit">Mapping-semantics and baseUrl-only tests</pd-file>
+      <pd-file path="auto-graph/testdata/fixtures/tsconfig-variants/" change="add">Sub-fixtures: jsonc, extends, references (Vite-style), baseurl-only, multi-target</pd-file>
+      <pd-file path="auto-graph/internal/cli/docs.go" change="edit">Document alias/extends/references support and stderr warnings</pd-file>
+    </pd-files>
+  </pd-section>
+
+  <pd-decision id="D-1" title="Hand-rolled JSONC stripper, no new dependency" status="accepted" by="agent"
+    summary="~40-line string-aware stripper instead of adding tailscale/hujson.">
+    <md><script type="text/plain">
+**Context:** `tsc` accepts comments and trailing commas; Go's `encoding/json` does not.
+**Decision:** A small state machine (in-string / escape / line-comment / block-comment) plus a trailing-comma pass, unit-tested against edge cases (`//` inside strings, escaped quotes).
+**Alternatives:** `github.com/tailscale/hujson` (robust, but a new dependency for about 40 lines); regex stripping (breaks on `"https://…"`).
+**Consequences:** One more small function to maintain; the go.mod footprint stays unchanged.
+    </script></md>
+  </pd-decision>
+
+  <pd-decision id="D-2" title="Unresolved imports are stderr warnings, exit 0" status="accepted" by="agent"
+    summary="Diagnostics on stderr after stdout; JSON schema and exit code unchanged.">
+    <md><script type="text/plain">
+**Context:** The report's core complaint is "silently dropped". Repo convention keeps stdout parseable and diagnostics on stderr.
+**Decision:** A capped summary on stderr: the count plus up to 10 samples, with a remediation hint. Exit 0.
+**Alternatives:** An `unresolved` array in the JSON (schema change, touches the DOT/Mermaid writers); a non-zero exit (would break pipelines on any unresolvable import, such as generated files).
+**Consequences:** Machine consumers don't see unresolved imports. That can be a follow-up flag if wanted.
+    </script></md>
+  </pd-decision>
+
+  <pd-section id="rejected-alternatives" title="Rejected Alternatives">
+    <md><script type="text/plain">
+- **Shell out to `tsc --traceResolution` or use `tsconfig-paths`**: adds a Node/TypeScript runtime dependency to a Go binary that currently needs only ast-grep. It is also slow on thousands of imports.
+- **Duplicate every re-export pattern with single quotes**: doubles the ast-grep invocations (already 14 per scan). `export * from $S` doesn't parse as a pattern, so it can't be made quote-agnostic that way.
+- **Replace all scanner patterns with one combined inline rule**: fewer processes, but it rewrites working import detection and risks the goldens. Deferred as a performance follow-up.
+- **Full per-file project selection by `include`** (Q-1 option c): correct for multi-project repos, but much larger and already deferred by Task 001.
+    </script></md>
+  </pd-section>
+
+  <pd-decisions></pd-decisions>
+</pd-tab>
+
+<pd-tab name="Plan">
+  <pd-section id="summary" title="Summary">
+    <md><script type="text/plain">
+Lock the bug-report repro in as an end-to-end CLI test and fix the quote-sensitive re-export scan. Then make tsconfig loading tsc-faithful (JSONC, extends, references, baseUrl, pattern semantics). Finally, surface every remaining resolution failure on stderr.
+    </script></md>
+  </pd-section>
+
+  <pd-dag caption="Execution order"></pd-dag>
+
+  <pd-stepper>
+    <pd-phase n="1" title="Walking skeleton: repro fixture end-to-end + re-export fix" status="todo"
+      files="auto-graph/testdata/fixtures/alias-repro/,auto-graph/testdata/fixtures/single-quote-reexports/,auto-graph/internal/scanner/typescript.go,auto-graph/internal/scanner/typescript_test.go,auto-graph/internal/cli/code_graph_test.go">
+      <md><script type="text/plain">
+1. Create `testdata/fixtures/alias-repro/` verbatim from the report: tsconfig (`baseUrl "."`, `"@/*": ["./src/*"]`), `src/utils/format.ts`, `src/components/Header.tsx`, and `src/routes/dashboard.tsx` (single quotes; add `await import('@/utils/format')` in an async fn). Add `src/client/my-feature/{Widget.tsx,widget.utils.ts,index.ts}` with the three re-export lines. **Verify:** files exist; `ast-grep run --lang tsx -p 'import $$$' <fixture>` lists the dashboard imports.
+2. Add `TestAliasReproFixture` to `internal/cli/code_graph_test.go`: run the `code graph` command (use the same harness as `TestLanguageOverride`, and call `requireAstGrep`-style skip) and assert edges dashboard→format (`raw @/utils/format`), dashboard→Header, index→Widget, index→widget.utils. **Verify:** run it; expect the re-export edges to FAIL (red). Record whether the alias edges pass. If they fail, debug the resolver path before continuing and note the cause in the commit message.
+3. Create `testdata/fixtures/single-quote-reexports/` (`index.ts` with `export {A} from './a'`, `export type {T} from './a'`, `export * from './b'`, `export * as ns from './c'`) and add `TestReexportSingleQuotes` to the scanner tests. **Verify:** red.
+4. In `internal/scanner/typescript.go`, generalise `runPattern` into `runAstGrep(bin string, args []string)`. Remove the three `export … from "$_"` specs, and add a rule spec (`kind: "reexport"`, YAML with `kind: export_statement` + `has: {field: source, kind: string}`) run through `ast-grep scan --inline-rules <yaml> --json=stream --globs … dir` for languages `TypeScript` and `Tsx`. **Verify:** `go build ./...`; the step 2 and step 3 tests go green; `TestReexport` and `TestAllImportStyles` still pass.
+5. **Verify:** `go vet ./... && go test ./...` (the e2e goldens are unchanged). Commit `fix(autograph): match re-exports regardless of quote style; add alias repro fixture`.
+      </script></md>
+    </pd-phase>
+
+    <pd-phase n="2" title="tsc-faithful tsconfig loading and paths semantics" status="todo" depends-on="1"
+      files="auto-graph/internal/resolver/tsconfig.go,auto-graph/internal/resolver/tsconfig_test.go,auto-graph/internal/resolver/typescript.go,auto-graph/internal/resolver/typescript_test.go,auto-graph/testdata/fixtures/tsconfig-variants/">
+      <md><script type="text/plain">
+1. Add `internal/resolver/tsconfig.go` with `stripJSONC` and unit tests first: line and block comments, trailing commas in objects and arrays, `"https://x"` and `"a/*b"` inside strings, escaped quotes. **Verify:** `go test ./internal/resolver -run JSONC`.
+2. Add `loadTSConfigTree(projectRoot)`: parse `extends` (string or []string; relative, or `node_modules` package with `.json`/`/tsconfig.json` probing), apply child-over-parent for `baseUrl`/`paths`, record each mapping's absolute `baseDir` (declaring config's `baseUrl`, else its dir), guard against cycles with a visited set, then load `references[].path` (a file or a dir containing `tsconfig.json`) and append their mappings (Q-1). Collect warnings for unreadable/unparseable/missing configs. **Verify:** fixtures under `testdata/fixtures/tsconfig-variants/{jsonc,extends,references,cycle}` plus tests for AC-3/AC-4 pass.
+3. Refactor `TypeScriptResolver`: `NewTypeScriptResolver` uses the loader; `pathMapping{prefix, suffix, exact, targets, baseDir}`; matching follows TS rules (exact, prefix+suffix, longest prefix); targets substitute the `*` capture into `target` (prefix+capture+suffix); after all mappings miss and a baseUrl exists, probe `<baseUrlDir>/<spec>` and return internal only if a file exists; add `Warnings()`. **Verify:** `go build ./...`; the existing `TestAliasResolve` etc. pass; new tests for AC-5 (`tsconfig-variants/multi-target`, exact, suffix) and AC-6 (`tsconfig-variants/baseurl-only`) pass.
+4. **Verify:** `go vet ./... && go test ./...`; goldens unchanged. Commit `fix(autograph): parse tsconfig like tsc (JSONC, extends, references, baseUrl)`.
+      </script></md>
+    </pd-phase>
+
+    <pd-phase n="3" title="Stderr diagnostics + docs" status="todo" depends-on="2"
+      files="auto-graph/internal/cli/code_graph.go,auto-graph/internal/cli/code_graph_test.go,auto-graph/internal/cli/docs.go">
+      <md><script type="text/plain">
+1. In `runCodeGraph`, after constructing the TS resolver, keep its `Warnings()`. Change `buildGraph` to also return `[]unresolvedImport{source, line, spec}` for results with `!IsExternal && ResolvedPath == ""` (source in the node set only). **Verify:** `go build ./...`; update existing `buildGraph` callers and tests.
+2. After writing stdout, print to `cmd.ErrOrStderr()`: each config warning as `warning: <msg>`, then, if any unresolved imports exist, `warning: N imports could not be resolved to project files (check tsconfig paths/baseUrl):` plus up to 10 `  <rel>:<line> '<spec>'` lines and `  … and M more`. **Verify:** add `TestUnresolvedImportsWarnOnStderr` (a fixture with a broken `@/missing` alias plus a truncated tsconfig variant) asserting the stderr contents, that stdout passes `json.Unmarshal`, a nil error, and that `react` is not counted (AC-7).
+3. Update `internal/cli/docs.go` (the `code graph` entry) to describe alias support (JSONC, extends, references, baseUrl), re-export edges, and stderr warnings. **Verify:** `autograph docs` output shows the text.
+4. **Verify:** `gofmt -l .` is empty, and `go vet ./... && go test ./...` pass (including e2e: the Go sample prints no warnings). Commit `feat(autograph): report unresolved imports and tsconfig problems on stderr`.
+      </script></md>
+    </pd-phase>
+  </pd-stepper>
+
+  <pd-section id="success-criteria" title="Success Criteria">
+    <md><script type="text/plain">
+- AC-1 and AC-2 pass after Phase 1 (the repro is fixed end-to-end for re-exports; alias status recorded)
+- AC-3 through AC-6 pass after Phase 2
+- AC-7 passes after Phase 3
+- AC-8 holds after every phase (build, vet and tests green, goldens byte-identical)
+    </script></md>
+  </pd-section>
+</pd-tab>
+
+  </pd-doc>
+</body>
+</html>

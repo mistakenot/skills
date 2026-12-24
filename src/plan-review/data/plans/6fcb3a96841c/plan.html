@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>001: default-subcommand</title>
+  <script src="https://cdn.jsdelivr.net/gh/mistakenot/skills@pd-v0.9.0/pd-components/dist/pd.min.js" defer></script>
+</head>
+<body>
+  <script type="application/json" id="pd-meta">
+  {"id": "001", "name": "default-subcommand", "status": "planning", "created": "2026-09-28"}
+  </script>
+  <!-- AI: When a PR is created for this work, update pr="pending" below with the PR URL -->
+  <pd-doc title="001: default-subcommand" status="draft" pr="pending" generated="2026-09-28">
+
+    <pd-tab name="Requirements">
+      <pd-scope></pd-scope>
+
+      <pd-section id="problem" title="Problem">
+        <md><script type="text/plain">
+GitHub issue [unjs/citty#153](https://github.com/unjs/citty/issues/153): a CLI like `vite` or `farm` should behave like one of its subcommands (`vite dev`) when invoked with no subcommand, but citty offers no way to declare that. Today a command with `subCommands` and no `run()` throws `E_NO_COMMAND` when no subcommand is given, and the obvious workaround — defining `run()` on the parent — backfires: `runCommand` calls the parent's `run()` **again after** the chosen subcommand has run (`src/command.ts`, "Handle main command" block).
+        </script></md>
+      </pd-section>
+
+      <pd-section id="goals" title="Goals">
+        <md><script type="text/plain">
+- A command can name one of its subcommands as the **default**, e.g. `subCommands: { dev, build }, default: "dev"`; invoking the CLI with no subcommand runs that subcommand exactly as if its name had been typed (`cli --port 3000` ≡ `cli dev --port 3000`).
+- The parent's `run()` is **not** called when a subcommand (explicit or default) was dispatched.
+- The option is typed on `CommandDef`, documented in README and AGENTS.md, and covered by tests.
+- A `default` that names a non-existent subcommand fails loudly with a clear `CLIError`, not silently.
+        </script></md>
+      </pd-section>
+
+      <pd-section id="out-of-scope" title="Out of Scope">
+        <md><script type="text/plain">
+- Forwarding an *unknown* positional (e.g. `vite ./root`) to the default subcommand as its positional argument — see Q-2.
+- Nested default chains beyond what falls out naturally (a default subcommand that itself has a `default` works by recursion, but no special handling is added).
+- Changing `--help` / `--version` dispatch semantics beyond marking the default subcommand in the usage listing.
+- Any change to plugin, `setup()` or `cleanup()` ordering — the parent's `setup`/`cleanup` still wrap the subcommand as today.
+        </script></md>
+      </pd-section>
+
+      <pd-section id="open-questions" title="Open Questions">
+        <pd-question id="Q-1" status="open" priority="p1" for="charlie"
+                     title="Stop calling the parent's run() after a subcommand runs? (behaviour change)"
+                     recommendedAnswer="Yes — skip the parent's run() whenever a subcommand (explicit or default) was dispatched; note it as a breaking change in the changelog/PR.">
+          <md><script type="text/plain">
+Today `runCommand` runs the subcommand and then *also* runs the parent's `run()`. The issue calls this confusing, and it is incompatible with a default subcommand (the parent `run()` would fire on every invocation). But some existing CLIs may rely on it (e.g. a parent `run()` that does post-processing after any subcommand). Fixing it is a behaviour change for anyone who defines both `run()` and `subCommands`. Should the task make that change, or keep the double-run and only add `default`?
+          </script></md>
+        </pd-question>
+
+        <pd-question id="Q-2" status="open" priority="p2" for="charlie"
+                     title="With a default set, what happens to an unknown first positional (e.g. `cli foo`)?"
+                     recommendedAnswer="Keep throwing E_UNKNOWN_COMMAND; the default only applies when no subcommand token is present at all (empty args or flags only).">
+          <md><script type="text/plain">
+Vite treats `vite ./root` as `vite dev ./root`. Doing the same in citty would mean any typo (`cli buidl`) silently runs the default with `buidl` as an argument. The recommended behaviour keeps typo protection and matches the issue's literal ask ("if no args is given"). Choosing forwarding instead changes the dispatch logic and the tests.
+          </script></md>
+        </pd-question>
+
+        <md><script type="text/plain">
+Assumptions (proceeding on these; not gating):
+
+- [x] **Option name is `default`** — as proposed in the issue, a sibling of `subCommands` on `CommandDef`, typed as `string` (a key of `subCommands` or one of a subcommand's `meta.alias` values). *(Answered: follow the issue.)*
+- [x] **The default subcommand receives the full remaining raw args** (flags included), so `cli --port 3000` behaves like `cli dev --port 3000`.
+- [x] **An invalid `default`** (names no subcommand) throws `CLIError` with code `E_UNKNOWN_COMMAND` at dispatch time.
+- [x] **`run()` alongside `default`** — if the parent defines both `run()` and `default`, the default subcommand wins when no subcommand is given (parent `run()` is then unreachable); documented, not an error.
+- [x] **`--help` on the root** still shows the root's usage (it does not resolve to the default subcommand); the default subcommand is marked `(default)` in the COMMANDS listing.
+        </script></md>
+      </pd-section>
+    </pd-tab>
+
+    <pd-tab name="Verification">
+      <pd-section id="test-strategy" title="Test Strategy" summary="Vitest unit tests driving runCommand directly with vi.fn() run mocks and ordered event arrays; renderUsage inline snapshots; full pnpm test gate.">
+        <md><script type="text/plain">
+- **Dispatch behaviour** — `runCommand(cmd, { rawArgs })` called directly in `test/main.test.ts` (new `describe("default sub command")` block), following the existing `runMock = vi.fn()` / `toHaveBeenCalledOnce()` pattern. Lifecycle ordering uses an `events: string[]` array like `test/plugin.test.ts:366-420`.
+- **Help output** — `renderUsage` + `toMatchInlineSnapshot` in `test/usage.test.ts`, matching the existing usage tests.
+- **Gate** — `pnpm test` (oxlint + oxfmt check + `tsgo` typecheck + vitest with coverage) must pass; existing tests must pass unchanged (none assert the parent double-run).
+- **Manual smoke** — `pnpm play` with the playground's new `default` runs the default subcommand with no args.
+        </script></md>
+      </pd-section>
+
+      <pd-section id="acceptance-criteria" title="Acceptance Criteria">
+        <pd-trace caption="Acceptance coverage"></pd-trace>
+
+        <pd-ac id="AC-1" title="No args runs the default subcommand once" phases="1" tests="test/main.test.ts">
+          <md><script type="text/plain">
+- Given a command with `subCommands: { dev, build }` and `default: "dev"`
+- When `runCommand(cmd, { rawArgs: [] })` is called
+- Then `dev.run` is called exactly once, `build.run` is not called, and no error is thrown
+          </script></md>
+        </pd-ac>
+
+        <pd-ac id="AC-2" title="Parent run() is not called after a subcommand" phases="1" tests="test/main.test.ts">
+          <md><script type="text/plain">
+- Given a parent with both `run()` and `subCommands: { dev }` (with or without `default`)
+- When invoked as `["dev"]`, or with `[]` while `default: "dev"` is set
+- Then `dev.run` is called once and the parent's `run` is **not** called
+- And `runCommand` resolves to `{ result }` carrying the subcommand's return value
+          </script></md>
+        </pd-ac>
+
+        <pd-ac id="AC-3" title="Existing no-subcommand behaviour is preserved when default is unset" phases="1" tests="test/main.test.ts">
+          <md><script type="text/plain">
+- Given `subCommands` and **no** `default`
+- When invoked with `[]` and the parent has `run()` → the parent's `run` is called once (v0.1.4 #58 behaviour)
+- When invoked with `[]` and the parent has no `run()` → rejects with `CLIError` code `E_NO_COMMAND`
+- When invoked with `["nope"]` → rejects with `E_UNKNOWN_COMMAND` (also when `default` is set — Q-2)
+          </script></md>
+        </pd-ac>
+
+        <pd-ac id="AC-4" title="Flags-only invocation forwards all args to the default" phases="2" tests="test/main.test.ts">
+          <md><script type="text/plain">
+- Given `default: "dev"` and `dev` defining `port: { type: "string" }`
+- When invoked as `["--port", "3000"]`
+- Then `dev.run` receives `args.port === "3000"` (same as `["dev", "--port", "3000"]`)
+          </script></md>
+        </pd-ac>
+
+        <pd-ac id="AC-5" title="Default can name an alias; an invalid default fails loudly" phases="2" tests="test/main.test.ts">
+          <md><script type="text/plain">
+- Given `default: "d"` where `dev` has `meta.alias: "d"` → invoking with `[]` runs `dev`
+- Given `default: "missing"` naming no subcommand → invoking with `[]` rejects with `CLIError` code `E_UNKNOWN_COMMAND` whose message names `missing`
+          </script></md>
+        </pd-ac>
+
+        <pd-ac id="AC-6" title="Lifecycle order around a default subcommand" phases="2" tests="test/main.test.ts">
+          <md><script type="text/plain">
+- Given a parent with `setup`, `cleanup`, `run` and `default: "dev"`, and `dev` with `setup`, `run`, `cleanup`
+- When invoked with `[]`
+- Then the recorded order is exactly `parent:setup, dev:setup, dev:run, dev:cleanup, parent:cleanup` (no `parent:run`)
+          </script></md>
+        </pd-ac>
+
+        <pd-ac id="AC-7" title="Help marks the default subcommand" phases="3" tests="test/usage.test.ts">
+          <md><script type="text/plain">
+- Given `default: "dev"` (or an alias of `dev`)
+- When `renderUsage(cmd)` is called
+- Then the COMMANDS row for `dev` shows `(default)` appended to its description; other rows and commands without `default` render unchanged (existing snapshots untouched)
+          </script></md>
+        </pd-ac>
+
+        <pd-ac id="AC-8" title="Typed, documented, and green" phases="1,4" tests="test/main.test.ts,test/usage.test.ts">
+          <md><script type="text/plain">
+- `defineCommand({ subCommands: {...}, default: "dev" })` typechecks; `CommandDef.default` has a JSDoc comment
+- README "Sub Commands" documents `default` and the no-parent-run rule; README Hooks line (`:107`) and AGENTS.md lifecycle/API are accurate
+- `pnpm test` passes (lint, format, typecheck, vitest)
+          </script></md>
+        </pd-ac>
+      </pd-section>
+
+      <pd-section id="verification-gaps" title="Known Gaps &amp; Risks">
+        <md><script type="text/plain">
+- **Behaviour change (Q-1):** CLIs that relied on the parent `run()` firing after every subcommand silently lose that call. No test can catch downstream reliance; mitigated by a `⚠️` breaking-change note in the PR/changelog.
+- **Usage on error:** when the *default* subcommand throws a `CLIError` (e.g. missing required arg), `runMain` shows the **root's** usage, because `resolveSubCommand` does not follow `default` (so that `cli --help` keeps showing the root). Accepted; the error message still names the problem.
+- `runMain`'s `process.exit` paths are not re-tested; dispatch is verified at the `runCommand` level where the change lives.
+        </script></md>
+      </pd-section>
+    </pd-tab>
+
+    <pd-tab name="Solution">
+      <pd-section id="approach" title="Approach">
+        <md><script type="text/plain">
+Add an optional `default?: string` to `CommandDef`. In `runCommand`'s dispatch block, when no subcommand token is found, fall back to `cmd.default` and look it up with the existing `_findSubCommand` (so keys and `meta.alias` both work). A default subcommand receives the **full** raw args; an explicit one receives the args after its name, as today. An unresolvable name — explicit or default — throws `E_UNKNOWN_COMMAND`.
+
+Whenever a subcommand ran, the parent's `run()` is skipped and `runCommand` returns the subcommand's `result`. The parent's plugins, `setup` and `cleanup` still wrap the subcommand exactly as today.
+
+`renderUsage` appends `(default)` to the default subcommand's description. `resolveSubCommand` is unchanged, so `cli --help` shows the root usage.
+        </script></md>
+
+        <pd-mermaid caption="runCommand dispatch after the change">
+flowchart TD
+  A[setup hooks] --> B{subCommands?}
+  B -- no --> R[parent run]
+  B -- yes --> C{subcommand token in rawArgs?}
+  C -- yes --> F[find by name/alias]
+  C -- no --> D{cmd.default set?}
+  D -- yes --> G[find default by name/alias]
+  D -- no --> H{parent has run?}
+  H -- yes --> R
+  H -- no --> E1[throw E_NO_COMMAND]
+  F -- missing --> E2[throw E_UNKNOWN_COMMAND]
+  G -- missing --> E2
+  F -- found --> S1[runCommand sub, args after name]
+  G -- found --> S2[runCommand sub, all args]
+  S1 --> Z[result = sub result; skip parent run]
+  S2 --> Z
+  R --> CL[cleanup hooks]
+  Z --> CL
+        </pd-mermaid>
+
+        <pd-code lang="ts" path="src/command.ts" caption="Dispatch block, end state (sketch)"><script type="text/plain">
+    // Handle sub command
+    let subCommandRan = false;
+    const subCommands = await resolveValue(cmd.subCommands);
+    if (subCommands && Object.keys(subCommands).length > 0) {
+      const subCommandArgIndex = findSubCommandIndex(opts.rawArgs, cmdArgs);
+      const explicitName = opts.rawArgs[subCommandArgIndex];
+      const subCommandName = explicitName || cmd.default;
+      if (subCommandName) {
+        const subCommand = await _findSubCommand(subCommands, subCommandName);
+        if (!subCommand) {
+          throw new CLIError(`Unknown command ${cyan(subCommandName)}`, "E_UNKNOWN_COMMAND");
+        }
+        const subResult = await runCommand(subCommand, {
+          rawArgs: explicitName ? opts.rawArgs.slice(subCommandArgIndex + 1) : opts.rawArgs,
+        });
+        result = subResult.result;
+        subCommandRan = true;
+      } else if (!cmd.run) {
+        throw new CLIError(`No command specified.`, "E_NO_COMMAND");
+      }
+    }
+
+    // Handle main command (only when no sub command ran)
+    if (!subCommandRan && typeof cmd.run === "function") {
+      result = await cmd.run(context);
+    }
+        </script></pd-code>
+
+        <pd-api kind="type" name="CommandDef" lang="ts" path="src/types.ts" caption="New field">
+          <pd-member kind="field" sig="default?: string">Name (key or `meta.alias`) of the sub command to run when none is given on the command line. When a sub command runs, the parent's `run()` is not called.</pd-member>
+        </pd-api>
+      </pd-section>
+
+      <pd-decision id="D-1" title="Return the subcommand's result from runCommand" status="accepted" by="agent"
+                   summary="runCommand returns the dispatched subcommand's result.">
+        <md><script type="text/plain">
+**Context:** Once the parent `run()` stops firing after a subcommand, `{ result }` would always be `undefined` for subcommand invocations.
+**Decision:** Propagate the subcommand's `result` up through `runCommand`.
+**Alternatives:** Keep returning `undefined` (loses information for programmatic callers; no benefit).
+**Consequences:** Programmatic callers of `runCommand` can read a subcommand's return value; README API table updated.
+        </script></md>
+      </pd-decision>
+
+      <pd-decision id="D-2" title="default is a plain string, not Resolvable" status="accepted" by="agent"
+                   summary="default?: string — a name, not a lazy value.">
+        <md><script type="text/plain">
+**Context:** `meta`, `args`, `subCommands` accept `Resolvable<T>`; `default` is just a key.
+**Decision:** `default?: string`. The subcommand it names is already lazily resolvable via `subCommands`.
+**Alternatives:** `Resolvable<string>` (no use case; extra resolution step); `keyof subCommands` typing (`CommandDef` isn't generic over sub-command keys, and aliases must be allowed).
+**Consequences:** Typos in `default` are caught at runtime (AC-5), not compile time.
+        </script></md>
+      </pd-decision>
+
+      <pd-section id="file-changes" title="File Changes">
+        <pd-files>
+          <pd-file path="src/types.ts" change="edit">Add `default?: string` (with JSDoc) to `CommandDef`</pd-file>
+          <pd-file path="src/command.ts" change="edit">Fall back to `cmd.default`; skip parent `run()` after a subcommand; propagate subcommand `result`</pd-file>
+          <pd-file path="src/usage.ts" change="edit">Append `(default)` to the default subcommand's COMMANDS description</pd-file>
+          <pd-file path="test/main.test.ts" change="edit">New `describe("default sub command")` block covering AC-1..AC-6</pd-file>
+          <pd-file path="test/usage.test.ts" change="edit">Inline-snapshot test for the `(default)` marker</pd-file>
+          <pd-file path="README.md" change="edit">Document `default` in Sub Commands; fix Hooks line; update `runCommand` result note</pd-file>
+          <pd-file path="AGENTS.md" change="edit">Lifecycle + CommandDef notes for `default` and no parent run after subcommand</pd-file>
+          <pd-file path="playground/cli.ts" change="edit">Add `default: "build"` as a live example</pd-file>
+        </pd-files>
+      </pd-section>
+
+      <pd-section id="rejected-alternatives" title="Rejected Alternatives">
+        <md><script type="text/plain">
+- **Forward unknown positionals to the default** (Vite-style `vite ./root`) — typo-hostile; deferred to Q-2.
+- **Make `resolveSubCommand` follow `default`** — would make `cli --help` show the default subcommand's help instead of the root's list of commands.
+- **Keep the parent double-run and only add `default`** — leaves the confusing behaviour the issue reports; a parent `run()` with a `default` would fire on every call.
+- **Mark the default in the USAGE line (`cli [dev|build]`)** — more churn in existing snapshots for little gain; the COMMANDS-row marker is enough.
+- **Name it `defaultSubCommand` / `defaultCommand`** — clearer next to `ArgDef.default`, but the issue proposes `default` and it reads naturally next to `subCommands`.
+        </script></md>
+      </pd-section>
+
+      <pd-decisions></pd-decisions>
+    </pd-tab>
+
+    <pd-tab name="Plan">
+      <pd-section id="summary" title="Summary">
+        <md><script type="text/plain">
+Add the `default` field and the no-parent-run rule in `runCommand` first with core tests, then edge cases, then the help marker, then docs and playground.
+        </script></md>
+      </pd-section>
+
+      <pd-section id="execution-sequence" title="Execution Sequence">
+        <pd-dag caption="Execution order"></pd-dag>
+      </pd-section>
+
+      <pd-section id="phases" title="Phases">
+        <pd-stepper>
+          <pd-phase n="1" title="Walking skeleton: default dispatch + no parent run" files="src/types.ts,src/command.ts,test/main.test.ts" status="todo">
+            <md><script type="text/plain">
+1. `src/types.ts`: add `default?: string` to `CommandDef` with a one-line `/** */` JSDoc. **Verify:** `pnpm test:types` passes.
+2. `src/command.ts` `runCommand`: implement the dispatch block from the Solution sketch — `explicitName || cmd.default`, full `rawArgs` for the default, `subCommandRan` flag, `result = subResult.result`, parent `run()` only when `!subCommandRan`. **Verify:** `pnpm vitest run` — existing tests still pass.
+3. `test/main.test.ts`: add `describe("default sub command")` with tests for AC-1 (no args → default once), AC-2 (explicit and default dispatch skip parent `run`; `result` is the subcommand's), AC-3 (no default: parent `run` fallback, `E_NO_COMMAND`, `E_UNKNOWN_COMMAND` for `["nope"]` with and without `default`). **Verify:** `pnpm vitest run test/main.test.ts` green.
+4. **Verify:** `pnpm lint && pnpm test:types && pnpm vitest run`.
+5. Commit: `feat: support default sub command and skip parent run after sub command`.
+            </script></md>
+          </pd-phase>
+
+          <pd-phase n="2" title="Edge cases: flags, alias, invalid default, lifecycle order" files="src/command.ts,test/main.test.ts" status="todo" depends-on="1">
+            <md><script type="text/plain">
+1. `test/main.test.ts`: AC-4 — `["--port", "3000"]` with `default: "dev"` gives `args.port === "3000"` in `dev`. **Verify:** test passes.
+2. AC-5 — `default: "d"` where `dev` has `meta.alias: "d"` runs `dev`; `default: "missing"` rejects with `CLIError` code `E_UNKNOWN_COMMAND` and message containing `missing`. **Verify:** tests pass. If the rejection lacks the code, adjust `src/command.ts` so both explicit and default lookups share the one throw.
+3. AC-6 — ordered `events` array: `parent:setup, dev:setup, dev:run, dev:cleanup, parent:cleanup`, no `parent:run`. **Verify:** test passes.
+4. **Verify:** `pnpm lint && pnpm test:types && pnpm vitest run`.
+5. Commit: `test: cover default sub command edge cases`.
+            </script></md>
+          </pd-phase>
+
+          <pd-phase n="3" title="Help marker for the default subcommand" files="src/usage.ts,test/usage.test.ts" status="todo" depends-on="1">
+            <md><script type="text/plain">
+1. `src/usage.ts` (COMMANDS loop, ~`:78-92`): when `cmd.default` equals `name` or is in `aliases`, push the description as `` `${meta?.description || ""} (default)`.trim() ``. **Verify:** existing `test/usage.test.ts` snapshots unchanged.
+2. `test/usage.test.ts`: new test with `subCommands: { dev, build }, default: "dev"` asserting via `toMatchInlineSnapshot` that only the `dev` row carries `(default)`. **Verify:** `pnpm vitest run test/usage.test.ts` green.
+3. **Verify:** `pnpm lint && pnpm test:types && pnpm vitest run`.
+4. Commit: `feat(usage): mark default sub command in help`.
+            </script></md>
+          </pd-phase>
+
+          <pd-phase n="4" title="Docs and playground" files="README.md,AGENTS.md,playground/cli.ts" status="todo" depends-on="2,3">
+            <md><script type="text/plain">
+1. `README.md` Sub Commands (`:63-88`): add a short `default: "dev"` example and state that the parent's `run()` is not called when a subcommand runs (and is the fallback only when neither a subcommand nor `default` applies). Fix the Hooks line (`:107`): parent `setup`/`cleanup` wrap the subcommand. Update the `runCommand` API row (`:215`) — `result` is the subcommand's result when one ran. **Verify:** `pnpm lint` (oxfmt check) passes.
+2. `AGENTS.md`: lifecycle line becomes `setup()` → subcommand (explicit or `default`) **or** `run()` → `cleanup()`; mention `default` under Architecture. **Verify:** read-through matches the code.
+3. `playground/cli.ts`: add `default: "build"`. **Verify:** `pnpm play` with no args runs the build command (setup → build → cleanup output), no error.
+4. **Verify:** full `pnpm test`.
+5. Commit: `docs: document default sub command`. PR description flags the ⚠️ breaking change (parent `run()` no longer called after a subcommand).
+            </script></md>
+          </pd-phase>
+        </pd-stepper>
+      </pd-section>
+
+      <pd-section id="success-criteria" title="Success Criteria">
+        <md><script type="text/plain">
+- AC-1 through AC-8 pass; `pnpm test` is green.
+- No pre-existing test or snapshot was modified.
+        </script></md>
+      </pd-section>
+    </pd-tab>
+
+  </pd-doc>
+</body>
+</html>

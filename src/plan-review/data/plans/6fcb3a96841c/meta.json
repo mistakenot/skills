@@ -1,0 +1,69 @@
+{
+  "plan_id": "6fcb3a96841c",
+  "batch": "opus-baseline",
+  "fixture_id": "citty-153-default-subcommand",
+  "prompt": "/new-task-quick implement github issue #153, text below.\n\n# Setup a default behavior when no subcommand used\n\n### Describe the feature\n\nHi! Sometimes, if our CLI tool get no args, it should work the same as one of it's subCommands, like `farm` and `vite`, Vite and Farm both open a development server if no args is given. This works the same as `farm dev` and `vite dev`.\r\n\r\nNow `citty` will throw an error if there is no args and `run` function is not defined for main. But if `run` function for main is defined, and you're using a subcommand, `citty` will call the `run` function defined in main repeatly after called `run` function defined in subCommand. This confused me, I think it shouldn't call the main handler function when using a subcommand.\r\n\r\nTherefore, can we provide a api to setup a default bahavior with no subcommand used?\r\n\r\nSuch as:\r\n\r\n```ts\r\nsubCommands: {\r\n    dev,\r\n},\r\ndefault: 'dev'\r\n```\r\n\r\nIf so, I'd like to work with this issue :)\n\n### Additional information\n\n- [X] Would you be willing to help implement this feature?\n\nStop after Stage 4 (self-check); do not run the Codex review.",
+  "target": "https://github.com/unjs/citty.git",
+  "start_sha": "033daea3c9fb9c1efebf95e95ce694ed8b0ab924",
+  "arm_id": "skills-394d3100abb9",
+  "skills_sha": "394d3100abb9769012a3832faebbd00b3fe3acad",
+  "model": "anthropic/claude-opus-5-5",
+  "run": "citty-153-default-subcommand-skills-394d3100abb9-scripted-20260928-164034",
+  "trial": "citty-153-default-subcommand-ski__HATg3XX",
+  "completion": "ok",
+  "cost_usd": 1.552085,
+  "wall_ms": 284498,
+  "task_dir": "docs/tasks/001-default-subcommand",
+  "plan_path": "src/plan-review/data/plans/6fcb3a96841c/plan.html",
+  "context_path": "src/plan-review/data/plans/6fcb3a96841c/context.md",
+  "transcript_path": "/home/vscode/src/skills/src/planning-eval-harbor/runs/citty-153-default-subcommand-skills-394d3100abb9-scripted-20260928-164034/citty-153-default-subcommand-ski__HATg3XX/transcript.txt",
+  "checks": {
+    "questions": 2,
+    "open_questions": 2,
+    "codex_ran": false,
+    "lint": {
+      "ok": false,
+      "codes": [
+        "open-question"
+      ],
+      "blocking": []
+    }
+  },
+  "ingested_at": "2026-09-28T16:45:22+00:00",
+  "rows": [
+    {
+      "plan_id": "6fcb3a96841c",
+      "batch": "opus-baseline",
+      "fixture_id": "citty-153-default-subcommand",
+      "prompt": "/new-task-quick implement github issue #153, text below.\n\n# Setup a default behavior when no subcommand used\n\n### Describe the feature\n\nHi! Sometimes, if our CLI tool get no args, it should work the same as one of it's subCommands, like `farm` and `vite`, Vite and Farm both open a development server if no args is given. This works the same as `farm dev` and `vite dev`.\r\n\r\nNow `citty` will throw an error if there is no args and `run` function is not defined for main. But if `run` function for main is defined, and you're using a subcommand, `citty` will call the `run` function defined in main repeatly after called `run` function defined in subCommand. This confused me, I think it shouldn't call the main handler function when using a subcommand.\r\n\r\nTherefore, can we provide a api to setup a default bahavior with no subcommand used?\r\n\r\nSuch as:\r\n\r\n```ts\r\nsubCommands: {\r\n    dev,\r\n},\r\ndefault: 'dev'\r\n```\r\n\r\nIf so, I'd like to work with this issue :)\n\n### Additional information\n\n- [X] Would you be willing to help implement this feature?\n\nStop after Stage 4 (self-check); do not run the Codex review.",
+      "target": "https://github.com/unjs/citty.git",
+      "start_sha": "033daea3c9fb9c1efebf95e95ce694ed8b0ab924",
+      "arm_id": "skills-394d3100abb9",
+      "skills_sha": "394d3100abb9769012a3832faebbd00b3fe3acad",
+      "model": "anthropic/claude-opus-5-5",
+      "run": "citty-153-default-subcommand-skills-394d3100abb9-scripted-20260928-164034",
+      "trial": "citty-153-default-subcommand-ski__HATg3XX",
+      "completion": "ok",
+      "cost_usd": 1.552085,
+      "wall_ms": 284498,
+      "task_dir": "docs/tasks/001-default-subcommand",
+      "plan_path": "/home/vscode/src/skills/src/planning-eval-harbor/runs/citty-153-default-subcommand-skills-394d3100abb9-scripted-20260928-164034/citty-153-default-subcommand-ski__HATg3XX/produced/docs/tasks/001-default-subcommand/plan.html",
+      "context_path": "/home/vscode/src/skills/src/planning-eval-harbor/runs/citty-153-default-subcommand-skills-394d3100abb9-scripted-20260928-164034/citty-153-default-subcommand-ski__HATg3XX/produced/docs/tasks/001-default-subcommand/context.md",
+      "transcript_path": "/home/vscode/src/skills/src/planning-eval-harbor/runs/citty-153-default-subcommand-skills-394d3100abb9-scripted-20260928-164034/citty-153-default-subcommand-ski__HATg3XX/transcript.txt",
+      "checks": {
+        "questions": 2,
+        "open_questions": 2,
+        "codex_ran": false,
+        "lint": {
+          "ok": false,
+          "codes": [
+            "open-question"
+          ],
+          "blocking": []
+        }
+      },
+      "ingested_at": "2026-09-28T16:45:22+00:00"
+    }
+  ],
+  "snapshot_at": "2026-12-24T13:19:42+00:00"
+}

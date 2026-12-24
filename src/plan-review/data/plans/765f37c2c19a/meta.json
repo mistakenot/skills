@@ -1,0 +1,69 @@
+{
+  "plan_id": "765f37c2c19a",
+  "batch": "opus-baseline",
+  "fixture_id": "auto-stack-skill-filter-commas",
+  "prompt": "/new-task-quick `auto skill add --skill` is exact match and repeatable, but people (and agents especially) keep passing a comma list like `--skill a,b` which silently matches nothing and installs nothing. make this friendlier - either accept comma separated names or fail loudly with a hint showing the repeatable form, your call. also when a --skill filter matches nothing at all we should say so and list what skills the source actually has. check how the other auto commands handle list flags so we stay consistent.\n\nStop after Stage 4 (self-check); do not run the Codex review.",
+  "target": "/home/vscode/src/auto-stack",
+  "start_sha": "f03feaa918c4f8ca00ead589a71fa3dd2aaeb3fa",
+  "arm_id": "skills-394d3100abb9",
+  "skills_sha": "394d3100abb9769012a3832faebbd00b3fe3acad",
+  "model": "anthropic/claude-opus-5-5",
+  "run": "auto-stack-skill-filter-commas-skills-394d3100abb9-scripted-20260928-164034",
+  "trial": "auto-stack-skill-filter-commas-s__Dn78Un9",
+  "completion": "ok",
+  "cost_usd": 2.347373,
+  "wall_ms": 379724,
+  "task_dir": "docs/tasks/065-skill-filter-comma-lists",
+  "plan_path": "src/plan-review/data/plans/765f37c2c19a/plan.html",
+  "context_path": "src/plan-review/data/plans/765f37c2c19a/context.md",
+  "transcript_path": "/home/vscode/src/skills/src/planning-eval-harbor/runs/auto-stack-skill-filter-commas-skills-394d3100abb9-scripted-20260928-164034/auto-stack-skill-filter-commas-s__Dn78Un9/transcript.txt",
+  "checks": {
+    "questions": 1,
+    "open_questions": 1,
+    "codex_ran": false,
+    "lint": {
+      "ok": false,
+      "codes": [
+        "open-question"
+      ],
+      "blocking": []
+    }
+  },
+  "ingested_at": "2026-09-28T16:46:57+00:00",
+  "rows": [
+    {
+      "plan_id": "765f37c2c19a",
+      "batch": "opus-baseline",
+      "fixture_id": "auto-stack-skill-filter-commas",
+      "prompt": "/new-task-quick `auto skill add --skill` is exact match and repeatable, but people (and agents especially) keep passing a comma list like `--skill a,b` which silently matches nothing and installs nothing. make this friendlier - either accept comma separated names or fail loudly with a hint showing the repeatable form, your call. also when a --skill filter matches nothing at all we should say so and list what skills the source actually has. check how the other auto commands handle list flags so we stay consistent.\n\nStop after Stage 4 (self-check); do not run the Codex review.",
+      "target": "/home/vscode/src/auto-stack",
+      "start_sha": "f03feaa918c4f8ca00ead589a71fa3dd2aaeb3fa",
+      "arm_id": "skills-394d3100abb9",
+      "skills_sha": "394d3100abb9769012a3832faebbd00b3fe3acad",
+      "model": "anthropic/claude-opus-5-5",
+      "run": "auto-stack-skill-filter-commas-skills-394d3100abb9-scripted-20260928-164034",
+      "trial": "auto-stack-skill-filter-commas-s__Dn78Un9",
+      "completion": "ok",
+      "cost_usd": 2.347373,
+      "wall_ms": 379724,
+      "task_dir": "docs/tasks/065-skill-filter-comma-lists",
+      "plan_path": "/home/vscode/src/skills/src/planning-eval-harbor/runs/auto-stack-skill-filter-commas-skills-394d3100abb9-scripted-20260928-164034/auto-stack-skill-filter-commas-s__Dn78Un9/produced/docs/tasks/065-skill-filter-comma-lists/plan.html",
+      "context_path": "/home/vscode/src/skills/src/planning-eval-harbor/runs/auto-stack-skill-filter-commas-skills-394d3100abb9-scripted-20260928-164034/auto-stack-skill-filter-commas-s__Dn78Un9/produced/docs/tasks/065-skill-filter-comma-lists/context.md",
+      "transcript_path": "/home/vscode/src/skills/src/planning-eval-harbor/runs/auto-stack-skill-filter-commas-skills-394d3100abb9-scripted-20260928-164034/auto-stack-skill-filter-commas-s__Dn78Un9/transcript.txt",
+      "checks": {
+        "questions": 1,
+        "open_questions": 1,
+        "codex_ran": false,
+        "lint": {
+          "ok": false,
+          "codes": [
+            "open-question"
+          ],
+          "blocking": []
+        }
+      },
+      "ingested_at": "2026-09-28T16:46:57+00:00"
+    }
+  ],
+  "snapshot_at": "2026-12-24T13:19:42+00:00"
+}

@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>045: etl-registry-scoped-discovery</title>
+  <script src="https://cdn.jsdelivr.net/gh/mistakenot/skills@pd-v0.9.0/pd-components/dist/pd.min.js" defer></script>
+  <script type="application/json" id="pd-meta">
+  {
+    "id": "045",
+    "name": "etl-registry-scoped-discovery",
+    "status": "planning",
+    "created": "2026-09-28"
+  }
+  </script>
+</head>
+<body>
+  <!-- AI: When a PR is created for this work, update pr="pending" below with the PR URL -->
+  <pd-doc title="045: etl-registry-scoped-discovery" status="draft" pr="pending" generated="2026-09-28">
+    <pd-tab name="Requirements">
+
+      <pd-scope></pd-scope>
+
+      <pd-section id="problem" title="Problem">
+        <md><script type="text/plain">
+`auto etl run` works out which projects exist by reading the agents' own message trail. It ingests every transcript under `~/.claude/projects`. Each session's first `cwd` then goes into the `~/.auto/etl/settings.json` remotes cache, and the git-history and GitHub-PR phases treat every key in that cache as a repo to ingest.
+
+As a result, any random GitHub project the user cloned and opened Claude in gets its sessions, full git history and PRs pulled into the canonical parquet. Meanwhile a global registry of the user's real projects already exists (`~/.auto/projects.json`, written by `auto init --project`), and auto-ui, auto-watch, hooks and auto-skill already use it. auto-etl ignores it.
+        </script></md>
+      </pd-section>
+
+      <pd-section id="goals" title="Goals">
+        <md><script type="text/plain">
+- The global project registry `~/.auto/projects.json` becomes the **source of truth** for which projects auto-etl ingests. You register a project with the existing `auto init --project`.
+- **Sessions:** a session is ingested only if its workspace belongs to a registered project. That means its path is inside a registered project path, or its git remote matches a registered project's remote, which covers worktrees that live elsewhere.
+- **Git history and GitHub PR sync:** the list of repos comes from the registry, not the session-derived remotes cache.
+- **Visible filtering:** every run reports how many sessions and workspaces were skipped as unregistered, so the filtering is never silent.
+- **Missing or invalid registry:** the run fails fast with a concrete fix (`auto init --project`) instead of quietly ingesting everything or nothing.
+- **Escape hatch:** an explicit `--all-projects` flag keeps the old unscoped behaviour, for fixtures and for users who really want everything.
+        </script></md>
+      </pd-section>
+
+      <pd-section id="out-of-scope" title="Out of Scope">
+        <md><script type="text/plain">
+- A new registry format or an etl-specific project list. We reuse `~/.auto/projects.json` and `auto init --project` as they are.
+- New etl `init`, `doctor`, `quickstart` or `project list` commands. The missing standard commands are a separate gap.
+- Codex and other agents, and SSH or LXC remote hosts. auto-etl only ingests Claude today.
+- The hooks ETL phase. Hook events are already tagged with a project from the registry when they fire.
+- Rewriting past parquet partitions in place. Removing already-ingested unrelated data relies on the existing `--full` rebuild (see Q-3).
+- Pruning or migrating the `remotes` cache in `~/.auto/etl/settings.json`. It stays as a workspace→remote cache but no longer drives discovery.
+        </script></md>
+      </pd-section>
+
+      <pd-section id="open-questions" title="Open Questions">
+        <pd-question id="Q-1" status="open" priority="p1" for="user"
+                     title="Gate session ingestion too, or only git/GitHub repo discovery?"
+                     recommendedAnswer="Gate all three: sessions, git history and GitHub PR sync all scope to registered projects.">
+          <md><script type="text/plain">
+The heaviest unwanted data is git history and PRs pulled in via the remotes cache. But sessions run inside random clones are also "unrelated project data". Gating sessions changes what `auto search` and `auto reflect` can see. For example, a session started in `~` or `/tmp` would no longer be ingested. The alternative is to gate only repo discovery and keep every transcript.
+          </script></md>
+        </pd-question>
+
+        <pd-question id="Q-2" status="open" priority="p1" for="user"
+                     title="What should `auto etl run` do when the registry is missing or empty?"
+                     recommendedAnswer="Fail fast (non-zero exit, nothing written) with a hint: run `auto init --project` in each repo, or pass --all-projects.">
+          <md><script type="text/plain">
+Falling back to "ingest everything" would quietly bring the problem back. Ingesting nothing and exiting 0 looks like success but loses data. Failing fast is the loudest option, but a scheduled etl run (for example one triggered by auto-watch) will error until the user registers at least one project.
+          </script></md>
+        </pd-question>
+
+        <pd-question id="Q-3" status="open" priority="p2" for="user"
+                     title="How is already-ingested unrelated data removed?"
+                     recommendedAnswer="Document `auto etl run --full` (rebuilds output from scratch, now registry-scoped); no new purge command in this task.">
+          <md><script type="text/plain">
+Past parquet partitions are immutable, and incremental runs never rewrite them. So scoping only stops *new* pollution. `--full` already deletes the output dir and the git sync state, and re-ingests everything. A dedicated `purge --unregistered` command would be more precise but needs more design work.
+          </script></md>
+        </pd-question>
+
+        <md><script type="text/plain">
+**Assumptions (proceeding on these):**
+
+- [x] Registering a project with `auto init --project` (or `auto watch init` / `auto skill init --project`, which write the same registry) is the opt-in. auto-etl does not additionally require `"etl"` in a project's `tools` list.
+- [x] Matching: a workspace path is checked with `FindProjectByPath` (longest registered prefix, so subdirs and in-repo worktrees such as `.claude/worktrees/*` match). If that misses, its cached or resolved git remote is checked with `FindProjectByRemote` (normalized, so external worktrees and other clones of a registered repo match).
+- [x] Sessions with no `cwd` at all are treated as unregistered and skipped (unless `--all-projects` is set).
+- [x] Subagent sessions are judged by their own workspace, which is in practice the same as their parent's.
+- [x] The registry is re-read on every run. There is no caching and no restart needed after registering a project.
+- [x] `--repo-path` stays an explicit *addition* to the git-history repo list. Naming a path is itself an explicit opt-in.
+        </script></md>
+      </pd-section>
+
+    </pd-tab>
+    <pd-tab name="Verification">
+
+      <pd-section id="test-strategy" title="Test Strategy">
+        <md><script type="text/plain">
+The work is tested in two layers, both hermetic. No test may read the developer's real `~/.auto`.
+
+- **Unit (`auto-etl/internal/scope`)**: table tests for loading the registry (missing, empty, invalid, valid), for matching a workspace (by path prefix, by nested subdir, by remote only, unmatched, empty cwd), and for deriving repo candidates from the registry. The remote resolver is injected as a function, so no `git` binary is needed.
+- **E2E (`auto-etl/e2e_test.go`)**: build the binary, write synthetic `.jsonl` sessions into a temp `projects/` tree, and point `HOME` at a temp dir containing a hand-written `~/.auto/projects.json`. Then run `auto-etl run --only sessions` and check the resulting parquet (via the existing parquet readers in the test file), plus the exit code and stderr.
+- **Existing e2e tests** keep passing: they pass `--all-projects`, because their fixtures use arbitrary `cwd`s. These tests double as the regression check for the legacy path.
+- **Git/GitHub discovery**: unit-tested at the point where the registry becomes the repo list (`scope.RepoRemotes`). The existing `github.DiscoverRepos` tests still cover parsing the remote map. No live network or GitHub token is used.
+- Each phase ends with `go build ./... && go vet ./... && go test ./...` in `auto-etl/`.
+        </script></md>
+        <pd-mermaid caption="Coverage layers">
+flowchart LR
+  U[Unit: scope.Load / Match / RepoRemotes] --> E[E2E: binary + temp HOME registry + synthetic sessions]
+  E --> L[Legacy e2e with --all-projects]
+        </pd-mermaid>
+      </pd-section>
+
+      <pd-section id="acceptance-criteria" title="Acceptance Criteria">
+        <pd-trace caption="Acceptance coverage"></pd-trace>
+
+        <pd-ac id="AC-1" title="Only sessions from registered projects are ingested" phases="1" tests="auto-etl/e2e_test.go,auto-etl/internal/scope/scope_test.go">
+          <md><script type="text/plain">
+- Given `~/.auto/projects.json` registers `/work/app`, and the input holds three sessions with `cwd` `/work/app`, `/work/app/sub` and `/src/random-clone`
+- When `auto etl run --only sessions` runs
+- Then the sessions parquet holds exactly the two `/work/app*` sessions, and their messages; `/src/random-clone` is absent
+          </script></md>
+        </pd-ac>
+
+        <pd-ac id="AC-2" title="Worktrees outside the project path match by remote" phases="2" tests="auto-etl/internal/scope/scope_test.go">
+          <md><script type="text/plain">
+- Given a registered project whose `remote` is `git@github.com:me/app.git`, and a session workspace `/tmp/wt/app-feature` whose origin remote is `https://github.com/me/app`
+- When the workspace is matched against the registry
+- Then it matches the registered project (normalized remote equality), and the session is ingested
+          </script></md>
+        </pd-ac>
+
+        <pd-ac id="AC-3" title="Git-history and GitHub-PR repos come from the registry, not the remotes cache" phases="3" tests="auto-etl/internal/scope/scope_test.go,auto-etl/internal/github/repo_test.go">
+          <md><script type="text/plain">
+- Given the remotes cache in `~/.auto/etl/settings.json` holds entries for registered and unregistered workspaces
+- When the git and github phases build their repo lists
+- Then the candidates are exactly the registered projects' paths and remotes, plus any explicit `--repo-path` for git; no cache-only workspace appears
+          </script></md>
+        </pd-ac>
+
+        <pd-ac id="AC-4" title="Missing, empty or invalid registry fails fast with a remediation hint" phases="2" tests="auto-etl/e2e_test.go,auto-etl/internal/scope/scope_test.go">
+          <md><script type="text/plain">
+- Given `~/.auto/projects.json` is absent, or has zero projects, or fails `ValidateProjects`
+- When `auto etl run` runs without `--all-projects`
+- Then it exits non-zero before writing any output. stderr names the problem (for an invalid registry, the structured validation errors with `code`/`path`/`message`) and suggests `auto init --project` in each repo to include, or `--all-projects`
+          </script></md>
+        </pd-ac>
+
+        <pd-ac id="AC-5" title="--all-projects restores unscoped behaviour" phases="1,2,3" tests="auto-etl/e2e_test.go">
+          <md><script type="text/plain">
+- Given no registry exists
+- When `auto etl run --all-projects --only sessions` runs over sessions with arbitrary `cwd`s
+- Then every session is ingested exactly as before this task; the registry is never read, and git/github discovery falls back to the remotes cache
+          </script></md>
+        </pd-ac>
+
+        <pd-ac id="AC-6" title="Skipped sessions are reported, not silent" phases="2" tests="auto-etl/e2e_test.go">
+          <md><script type="text/plain">
+- Given a scoped run that skips sessions
+- When the sessions phase completes
+- Then stderr contains a summary line `skipped N session(s) from M unregistered workspace(s) (register with: auto init --project)`. With `--debug`, each skipped workspace path is listed once
+          </script></md>
+        </pd-ac>
+
+        <pd-ac id="AC-7" title="Docs describe registry-scoped discovery" phases="4" tests="">
+          <md><script type="text/plain">
+- Given the change is merged
+- When a reader opens `auto-etl/CLAUDE.md`, `auto-etl/docs/github-pr-etl.md`, `auto-etl/docs/git-history-etl.md` and the README etl section
+- Then each says repos and sessions are scoped to `~/.auto/projects.json`, mentions `auto init --project` and `--all-projects`, and documents that `--full` purges previously ingested unregistered data
+          </script></md>
+        </pd-ac>
+      </pd-section>
+
+      <pd-section id="verification-gaps" title="Known Gaps &amp; Risks">
+        <md><script type="text/plain">
+- **No live GitHub/git e2e.** The github and git phases are verified at the repo-list boundary, not by running a real PR sync.
+- **Behaviour change for scheduled runs.** An `auto watch` nightly `auto etl run` on a host with no registered projects starts failing (by design, see Q-2). This is covered by AC-4's message, not by a watch integration test.
+- **Old data stays until `--full`.** Past partitions keep the unrelated data already ingested (Q-3). Nothing verifies automatic cleanup, because there isn't any.
+- **Multi-host.** Scoping uses the ETL host's local registry. That is correct today, because auto-etl only ingests local `~/.claude/projects`. If raw transcripts from other hosts are ingested later, they will need that host's registry (compare task 022's rule: resolve where the data is produced).
+- **AC-7 has no automated test.** It is checked by the grep in phase 4.
+- **Remote fallback still runs `git` in unregistered workspaces.** Matching worktrees by remote requires `git remote get-url` on unmatched cwds. This is read-only and cached, as it is today.
+        </script></md>
+      </pd-section>
+
+    </pd-tab>
+
+    <pd-tab name="Solution">
+
+      <pd-section id="approach" title="Approach">
+        <pd-mermaid caption="Scoped run">
+flowchart TD
+  R[~/.auto/projects.json] --> S[scope.Load]
+  S -->|--all-projects| A[unscoped: legacy behaviour]
+  P[ScanAndParse ~/.claude/projects] --> F{scope.Match workspace}
+  S --> F
+  F -->|registered| T[transform + write parquet]
+  F -->|unregistered| K[skip + count]
+  S --> RR[scope.RepoRemotes]
+  RR --> G[git.DiscoverRepos + --repo-path]
+  RR --> H[github.DiscoverRepos]
+        </pd-mermaid>
+        <md><script type="text/plain">
+A new small package, `auto-etl/internal/scope`, wraps the shared registry (`auto-shared/config.ProjectsConfig`). It answers two questions for `run`: *is this workspace in scope?* and *which repos are in scope?*
+
+- **Load.** `scope.Load(all bool)` returns an unscoped `Scope` when `all` is set, without touching the registry. Otherwise it reads `ProjectsConfigPath()`. If the file is missing or has no projects, or `ValidateProjects` reports errors, it returns an error carrying the remediation hint (AC-4). `run` calls it once, before any phase runs or anything is written.
+- **Sessions.** In `runSessionETL`, sessions are filtered between parse and transform. `Scope.Match(workspace, remoteFn)` first tries `FindProjectByPath`. If that misses and the workspace is non-empty, it resolves the remote through the existing cached `resolveGitRemote` and tries `FindProjectByRemote`. Skipped sessions are counted, and their workspaces deduped, for the stderr summary (AC-6).
+- **Repos.** `Scope.RepoRemotes()` returns a `path → remote` map built from the registered projects. This is the same shape as the remotes cache, so `git.DiscoverRepos` and `github.DiscoverRepos` keep their signatures and simply receive the registry map instead of the cache. When a registered project has no stored `remote`, the cached `resolveGitRemote` fills it in. When the run is unscoped, `RepoRemotes` is not used and the cache is passed as before.
+- **Remotes cache.** It stays a cache of workspace→remote (still saved), but it is no longer a discovery source.
+- **Flag.** `run --all-projects` (bool, default false): "ingest all sessions and cached repos regardless of ~/.auto/projects.json".
+- **Messages.** The "settings cache" wording in the github no-repos error and warning becomes "no GitHub repos among registered projects (register with: auto init --project)".
+        </script></md>
+        <pd-api kind="package" name="scope" lang="go" path="auto-etl/internal/scope/scope.go" caption="Registry-backed ingestion scope">
+          <pd-member kind="type" sig="type Scope struct { All bool; projects sharedconfig.ProjectsConfig }">All=true means unscoped (legacy); otherwise holds the loaded registry.</pd-member>
+          <pd-member kind="func" sig="Load(all bool) (Scope, error)">Reads ~/.auto/projects.json unless all; errors (with hint) on missing/empty/invalid registry.</pd-member>
+          <pd-member kind="method" sig="(s Scope) Match(workspace string, remote func(string) string) bool">Path-prefix match first, then normalized-remote match; empty workspace never matches when scoped.</pd-member>
+          <pd-member kind="method" sig="(s Scope) RepoRemotes(remote func(string) string) map[string]string">Registered project path → remote (stored remote, else resolved); input to git/github DiscoverRepos.</pd-member>
+        </pd-api>
+      </pd-section>
+
+      <pd-decision id="D-1" title="Filter after parse, not by ~/.claude/projects directory name" status="accepted" by="agent"
+                   summary="Filter on the parsed cwd; Claude's dir-name encoding is lossy.">
+        <md><script type="text/plain">
+**Context:** Claude names each project dir by replacing `/` and `.` in the cwd with `-`, so the original path cannot be recovered reliably.
+**Decision:** Parse every transcript, then filter on `session.Workspace` (the real `cwd`).
+**Alternatives:** Pre-filter directories by their encoded name. This is faster, but ambiguous for paths containing `-` or `.`, and misses sessions that `cd` elsewhere.
+**Consequences:** Unregistered transcripts are still parsed, which costs CPU, but none of their data is written.
+        </script></md>
+      </pd-decision>
+
+      <pd-decision id="D-2" title="Keep DiscoverRepos signatures; feed them a registry-derived map" status="accepted" by="agent"
+                   summary="Swap the input, not the functions.">
+        <md><script type="text/plain">
+**Decision:** `scope.RepoRemotes` produces the same `map[path]remote` shape as the cache, so `internal/git/discover.go` and `internal/github/repo.go` need no signature change.
+**Alternatives:** Teach both packages about `ProjectsConfig`. This spreads registry knowledge into two more packages for no gain.
+**Consequences:** One place (`internal/scope`) owns the scoping policy.
+        </script></md>
+      </pd-decision>
+
+      <pd-section id="file-changes" title="File Changes">
+        <pd-files>
+          <pd-file path="auto-etl/internal/scope/scope.go" change="add">Scope type: Load (registry + validation + hint), Match (path then remote), RepoRemotes</pd-file>
+          <pd-file path="auto-etl/internal/scope/scope_test.go" change="add">Table tests for load/match/repo derivation with temp HOME and a stub remote resolver</pd-file>
+          <pd-file path="auto-etl/cmd/run.go" change="edit">--all-projects flag; load scope up front; filter sessions pre-transform; skip summary; registry map into git/github discovery; reworded errors</pd-file>
+          <pd-file path="auto-etl/internal/github/repo.go" change="edit">Empty-result warning no longer mentions the "settings cache"</pd-file>
+          <pd-file path="auto-etl/e2e_test.go" change="edit">Existing runs pass --all-projects; new scoped e2e tests (registered vs unregistered, missing registry, summary line)</pd-file>
+          <pd-file path="auto-etl/CLAUDE.md" change="edit">Spec: ingestion scoped to ~/.auto/projects.json; --all-projects; --full to purge</pd-file>
+          <pd-file path="auto-etl/docs/github-pr-etl.md" change="edit">Repo discovery from registry, replacing "zero config from remotes cache"</pd-file>
+          <pd-file path="auto-etl/docs/git-history-etl.md" change="edit">Repo discovery from registry plus --repo-path</pd-file>
+          <pd-file path="README.md" change="edit">ETL section: register projects before `auto etl run`; --all-projects; --full cleanup</pd-file>
+        </pd-files>
+      </pd-section>
+
+      <pd-section id="rejected-alternatives" title="Rejected Alternatives">
+        <md><script type="text/plain">
+- **An etl-specific allowlist/denylist in `~/.auto/etl/settings.json`.** Rejected: it duplicates the registry every other tool already uses, and the user asked for *global* config registering projects.
+- **A denylist of unwanted workspaces.** Rejected: the user keeps cloning new repos, so a denylist is always one clone behind. An allowlist is the right default.
+- **Requiring `"etl"` in `ProjectRef.Tools`.** Rejected for now: registering a project is already the opt-in, and a second gate would silently drop projects registered by other tools.
+- **A fallback to ingest everything when the registry is empty.** Rejected: it quietly brings back the bug (see Q-2).
+- **A `purge --unregistered` command.** Deferred: `--full` already rebuilds cleanly under the new scope (see Q-3).
+        </script></md>
+      </pd-section>
+
+      <pd-decisions></pd-decisions>
+
+    </pd-tab>
+    <pd-tab name="Plan">
+
+      <pd-section id="summary" title="Summary">
+        <md><script type="text/plain">
+Add an `auto-etl/internal/scope` package backed by `~/.auto/projects.json`. First, wire it into the sessions phase end to end: flag, filter and e2e. Then add remote matching, fail-fast errors and the skip summary. Next, move git and GitHub repo discovery onto the registry. Finally, update the docs.
+        </script></md>
+      </pd-section>
+
+      <pd-section id="execution-sequence" title="Execution Sequence">
+        <pd-dag caption="Execution order (sequential — phases 1–3 share run.go and scope.go)"></pd-dag>
+      </pd-section>
+
+      <pd-section id="phases" title="Phases">
+        <pd-stepper>
+          <pd-phase n="1" title="Walking skeleton: registry-scoped sessions end to end" status="todo"
+                    files="auto-etl/internal/scope/scope.go,auto-etl/internal/scope/scope_test.go,auto-etl/cmd/run.go,auto-etl/e2e_test.go">
+            <md><script type="text/plain">
+1. Create `auto-etl/internal/scope/scope.go`:
+   - `type Scope struct{ All bool; projects sharedconfig.ProjectsConfig }`
+   - `Load(all bool) (Scope, error)`: if `all`, return `Scope{All: true}`. Otherwise call `sharedconfig.ProjectsConfigPath()` then `sharedconfig.LoadProjects`, and return any error wrapped (hint wording comes in phase 2).
+   - `(Scope) Match(workspace string, remote func(string) string) bool`: returns true when `All` is set; false when the workspace is empty; otherwise `projects.FindProjectByPath(workspace) != nil`. `remote` is unused until phase 2.
+   - **Verify:** `cd auto-etl && go build ./...`
+2. Write `scope_test.go`. Use `t.Setenv("HOME", t.TempDir())` and write `.auto/projects.json` with `/work/app`. Cover: `/work/app` matches, `/work/app/sub` matches, `/src/random` doesn't, `""` doesn't, and `Load(true)` matches everything without a file.
+   - **Verify:** `go test ./internal/scope/...`
+3. In `cmd/run.go`:
+   - Add the `--all-projects` bool flag ("Ingest all sessions and cached repos regardless of ~/.auto/projects.json").
+   - In `RunE`, call `scope.Load(allProjects)` right after `parseOnlyFlag` and **before** the `--full` removal, returning any error.
+   - Pass the scope into `runSessionETL`, and filter `sessions` after `ScanAndParse` and before `transform.Transform` using `sc.Match(s.Workspace, resolver)`.
+   - **Verify:** `go build ./...`
+4. In `e2e_test.go`, add `--all-projects` to the `TestMain` pipeline command and to every existing synthetic `run` invocation. Then add `TestE2E_RegistryScopesSessions`:
+   - Set up a temp HOME with a registry for `/work/app` and three synthetic sessions (cwd `/work/app`, `/work/app/sub`, `/src/random-clone`).
+   - Set `cmd.Env = append(os.Environ(), "HOME="+home)` and run `run --only sessions`.
+   - Assert the sessions parquet holds exactly 2 sessions and no message has workspace `/src/random-clone` (AC-1).
+   - **Verify:** `go test ./... -run 'TestE2E_RegistryScopesSessions|TestE2E_Synthetic'`
+5. **Verify:** `go build ./... && go vet ./... && go test ./...` all pass.
+6. Commit: `feat(etl): scope session ingestion to the project registry`.
+            </script></md>
+          </pd-phase>
+
+          <pd-phase n="2" title="Remote matching, fail-fast registry errors, skip summary" status="todo" depends-on="1"
+                    files="auto-etl/internal/scope/scope.go,auto-etl/internal/scope/scope_test.go,auto-etl/cmd/run.go,auto-etl/e2e_test.go">
+            <md><script type="text/plain">
+1. `Match`: when the path lookup misses and `remote != nil`, compute `r := remote(workspace)` and return `projects.FindProjectByRemote(r) != nil`.
+   - **Verify:** add a unit case where the registry remote is `git@github.com:me/app.git` and a stub resolver maps `/tmp/wt/app-feature` to `https://github.com/me/app`. The workspace should match (AC-2).
+2. In `Load`, when not `all`:
+   - A missing file (`errors.Is(err, fs.ErrNotExist)`) → `no project registry at <path>`.
+   - Zero projects → `no projects registered in <path>`.
+   - `ValidateProjects` returns errors → `invalid project registry <path>` followed by one line per error (`code path: message`).
+   - Every message ends with `fix: run 'auto init --project' in each repo to ingest, or pass --all-projects to ingest everything`.
+   - Never print raw remotes.
+   - **Verify:** a unit case for each of the three failure modes checks the error text contains the hint.
+3. In `run.go`, make `runSessionETL` collect the skipped sessions and deduped workspaces. When the count is > 0, print `skipped N session(s) from M unregistered workspace(s) (register with: auto init --project)` to stderr. Under `--debug`, also list each workspace once.
+   - **Verify:** `go build ./...`
+4. e2e:
+   - `TestE2E_RegistryMissingFailsFast`: temp HOME with no registry → non-zero exit, stderr contains `auto init --project`, and the output dir was not created (AC-4).
+   - Extend `TestE2E_RegistryScopesSessions` to assert the stderr summary line (`skipped 1 session(s) from 1 unregistered workspace(s)`) (AC-6).
+   - `TestE2E_AllProjectsIgnoresRegistry`: no registry and `--all-projects` → all sessions ingested (AC-5).
+   - **Verify:** `go test ./... -run TestE2E_Registry`
+5. **Verify:** `go build ./... && go vet ./... && go test ./...`
+6. Commit: `feat(etl): worktree remote matching and fail-fast registry errors`.
+            </script></md>
+          </pd-phase>
+
+          <pd-phase n="3" title="Registry-driven git and GitHub repo discovery" status="todo" depends-on="2"
+                    files="auto-etl/internal/scope/scope.go,auto-etl/internal/scope/scope_test.go,auto-etl/cmd/run.go,auto-etl/internal/github/repo.go">
+            <md><script type="text/plain">
+1. Add `(Scope) RepoRemotes(remote func(string) string) map[string]string`. It returns `{project.Path: project.Remote}` for every registered project, using `remote(project.Path)` when the stored remote is empty.
+   - **Verify:** a unit test with two projects (one with a stored remote, one resolved via the stub) returns exactly those two keys (AC-3).
+2. In `run.go`, compute `repoMap := remotes` when `sc.All`, else `sc.RepoRemotes(resolver)`. Pass `repoMap` to `runGitHubSync` and `runGitETL` in place of the cache. `--repo-path` keeps being appended by `git.DiscoverRepos`. The cache is still saved at the end.
+   - **Verify:** `go build ./...`. Run `auto-etl run --only git` against a temp HOME whose registry holds this repo (`/app`) and whose `~/.auto/etl/settings.json` cache holds an extra unregistered temp git repo. stderr should report `discovered 1 repo(s)`.
+3. Reword messages: in `run.go`, the explicit `--only github` empty case becomes `no GitHub repos among registered projects (register with: auto init --project, or pass --all-projects)`. In `internal/github/repo.go`, the empty warning becomes `no GitHub remotes found`.
+   - **Verify:** `go test ./internal/github/...` (the existing `DiscoverRepos` tests still pass).
+4. **Verify:** `go build ./... && go vet ./... && go test ./...`
+5. Commit: `feat(etl): discover git/GitHub repos from the project registry`.
+            </script></md>
+          </pd-phase>
+
+          <pd-phase n="4" title="Docs: registry-scoped discovery" status="todo" depends-on="3"
+                    files="auto-etl/CLAUDE.md,auto-etl/docs/github-pr-etl.md,auto-etl/docs/git-history-etl.md,README.md">
+            <md><script type="text/plain">
+1. `auto-etl/CLAUDE.md` Spec: say that ingestion is scoped to `~/.auto/projects.json` (sessions by path or remote; git/GitHub repos from registered projects). Mention `--all-projects`, and that `--full` rebuilds and drops previously ingested unregistered data.
+2. `auto-etl/docs/github-pr-etl.md`: rewrite the line-23 table row and the §Repo Discovery section (~425-481) around the registry. Remove the "includes old/inactive workspaces, intentional" rationale.
+3. `auto-etl/docs/git-history-etl.md:227,237`: repos come from registered projects plus `--repo-path`.
+4. `README.md` etl section (~line 170): add "register each repo first: `auto init --project`" before `auto etl run`, plus a one-line note on `--all-projects` and `--full`.
+   - **Verify:** `grep -n "projects.json" auto-etl/CLAUDE.md auto-etl/docs/github-pr-etl.md auto-etl/docs/git-history-etl.md README.md` hits all four, and `grep -n "zero config" auto-etl/docs/github-pr-etl.md` returns nothing (AC-7). If `auto doc stale` is available, it reports no new staleness.
+5. Commit: `docs(etl): document registry-scoped discovery`.
+            </script></md>
+          </pd-phase>
+        </pd-stepper>
+      </pd-section>
+
+      <pd-section id="success-criteria" title="Success Criteria">
+        <md><script type="text/plain">
+- AC-1 through AC-7 pass.
+- `go build ./... && go vet ./... && go test ./...` is green in `auto-etl/`.
+- No test reads the developer's real `~/.auto/projects.json`.
+        </script></md>
+      </pd-section>
+
+    </pd-tab>
+  </pd-doc>
+</body>
+</html>

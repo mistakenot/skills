@@ -1,0 +1,69 @@
+{
+  "plan_id": "6136ff15f467",
+  "batch": "opus-baseline",
+  "fixture_id": "jlogs-time-filter-flags",
+  "prompt": "/new-task-quick the jlogs time flags are annoying to use. `--since 1d` errors because we just hand it to time.ParseDuration, so support days (and maybe weeks). `--since 2h --before ...` silently drops the --before because buildTimeFilter returns as soon as since is set - either combine them properly or error, don't silently ignore. and `--after 2026-03-13` gets rejected because we want full rfc3339, accept a plain date too. keep the help text / examples in cmd/root.go and the readme in sync with whatever we land on.\n\nStop after Stage 4 (self-check); do not run the Codex review.",
+  "target": "/home/vscode/src/pm2logs",
+  "start_sha": "5b1816c246d9acfcc0c8c451467c395ee0fa6622",
+  "arm_id": "skills-394d3100abb9",
+  "skills_sha": "394d3100abb9769012a3832faebbd00b3fe3acad",
+  "model": "anthropic/claude-opus-5-5",
+  "run": "jlogs-time-filter-flags-skills-394d3100abb9-scripted-20260928-164034",
+  "trial": "jlogs-time-filter-flags-skills-3__EmVPgG4",
+  "completion": "ok",
+  "cost_usd": 1.386862,
+  "wall_ms": 273325,
+  "task_dir": "docs/tasks/001-time-flag-ergonomics",
+  "plan_path": "src/plan-review/data/plans/6136ff15f467/plan.html",
+  "context_path": "src/plan-review/data/plans/6136ff15f467/context.md",
+  "transcript_path": "/home/vscode/src/skills/src/planning-eval-harbor/runs/jlogs-time-filter-flags-skills-394d3100abb9-scripted-20260928-164034/jlogs-time-filter-flags-skills-3__EmVPgG4/transcript.txt",
+  "checks": {
+    "questions": 2,
+    "open_questions": 2,
+    "codex_ran": false,
+    "lint": {
+      "ok": false,
+      "codes": [
+        "open-question"
+      ],
+      "blocking": []
+    }
+  },
+  "ingested_at": "2026-09-28T16:45:10+00:00",
+  "rows": [
+    {
+      "plan_id": "6136ff15f467",
+      "batch": "opus-baseline",
+      "fixture_id": "jlogs-time-filter-flags",
+      "prompt": "/new-task-quick the jlogs time flags are annoying to use. `--since 1d` errors because we just hand it to time.ParseDuration, so support days (and maybe weeks). `--since 2h --before ...` silently drops the --before because buildTimeFilter returns as soon as since is set - either combine them properly or error, don't silently ignore. and `--after 2026-03-13` gets rejected because we want full rfc3339, accept a plain date too. keep the help text / examples in cmd/root.go and the readme in sync with whatever we land on.\n\nStop after Stage 4 (self-check); do not run the Codex review.",
+      "target": "/home/vscode/src/pm2logs",
+      "start_sha": "5b1816c246d9acfcc0c8c451467c395ee0fa6622",
+      "arm_id": "skills-394d3100abb9",
+      "skills_sha": "394d3100abb9769012a3832faebbd00b3fe3acad",
+      "model": "anthropic/claude-opus-5-5",
+      "run": "jlogs-time-filter-flags-skills-394d3100abb9-scripted-20260928-164034",
+      "trial": "jlogs-time-filter-flags-skills-3__EmVPgG4",
+      "completion": "ok",
+      "cost_usd": 1.386862,
+      "wall_ms": 273325,
+      "task_dir": "docs/tasks/001-time-flag-ergonomics",
+      "plan_path": "/home/vscode/src/skills/src/planning-eval-harbor/runs/jlogs-time-filter-flags-skills-394d3100abb9-scripted-20260928-164034/jlogs-time-filter-flags-skills-3__EmVPgG4/produced/docs/tasks/001-time-flag-ergonomics/plan.html",
+      "context_path": "/home/vscode/src/skills/src/planning-eval-harbor/runs/jlogs-time-filter-flags-skills-394d3100abb9-scripted-20260928-164034/jlogs-time-filter-flags-skills-3__EmVPgG4/produced/docs/tasks/001-time-flag-ergonomics/context.md",
+      "transcript_path": "/home/vscode/src/skills/src/planning-eval-harbor/runs/jlogs-time-filter-flags-skills-394d3100abb9-scripted-20260928-164034/jlogs-time-filter-flags-skills-3__EmVPgG4/transcript.txt",
+      "checks": {
+        "questions": 2,
+        "open_questions": 2,
+        "codex_ran": false,
+        "lint": {
+          "ok": false,
+          "codes": [
+            "open-question"
+          ],
+          "blocking": []
+        }
+      },
+      "ingested_at": "2026-09-28T16:45:10+00:00"
+    }
+  ],
+  "snapshot_at": "2026-12-24T13:19:42+00:00"
+}

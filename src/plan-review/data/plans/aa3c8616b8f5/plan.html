@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>001: fix-insert-ignore-stale-lastrowid</title>
+  <script src="https://cdn.jsdelivr.net/gh/mistakenot/skills@pd-v0.9.0/pd-components/dist/pd.min.js" defer></script>
+</head>
+<body>
+  <script type="application/json" id="pd-meta">
+  {"id": "001", "name": "fix-insert-ignore-stale-lastrowid", "status": "planning", "created": "2026-09-28"}
+  </script>
+  <!-- AI: When a PR is created for this work, update pr="pending" below with the PR URL -->
+  <pd-doc title="001: fix-insert-ignore-stale-lastrowid" status="draft" pr="pending" generated="2026-09-28">
+
+    <pd-tab name="Requirements">
+      <pd-scope></pd-scope>
+
+      <pd-section id="problem" title="Problem">
+        <md><script type="text/plain">
+GitHub issue [#554](https://github.com/simonw/sqlite-utils/issues/554): `table.insert(record, pk="id", ignore=True)` raises `IndexError: list index out of range` in `Table.insert_all()` when the row is ignored (it already exists) and another table was written more recently on the same connection. After an ignored `INSERT OR IGNORE`, SQLite's `lastrowid` still holds the rowid of the connection's last successful insert. That rowid may belong to a different table. sqlite-utils then looks the stale rowid up in the target table. If no row has that rowid, the lookup raises `IndexError`. If a different row has it, `last_pk` is set to that row's key without any error.
+        </script></md>
+      </pd-section>
+
+      <pd-section id="goals" title="Goals">
+        <md><script type="text/plain">
+- `.insert(..., ignore=True)` never raises when the row is ignored, whatever other tables did on the connection before.
+- After an ignored single-record insert, `table.last_rowid` and `table.last_pk` never hold a value from another row or table. With `pk=`, with `hash_id=` and with neither.
+- Inserts that are not ignored (including `ignore=True` when the row is new) keep today's `last_rowid` / `last_pk` behaviour.
+- Regression tests covering the scenario in the issue plus the silently-wrong-`last_pk` case.
+- `docs/python-api.rst` states what `last_rowid` / `last_pk` hold after an ignored insert.
+        </script></md>
+      </pd-section>
+
+      <pd-section id="out-of-scope" title="Out of Scope">
+        <md><script type="text/plain">
+- Multi-record `insert_all()`: `last_pk` / `last_rowid` stay unset for batches, as decided in #98.
+- Upsert, `replace=True` and `lookup()` paths. These don't use a stale `lastrowid`: upsert takes the pk from the record, and replace always inserts.
+- Changing the `insert()` / `insert_all()` signatures or adding a "was ignored" flag or return value.
+- Changelog entry. The maintainer writes release notes at release time.
+        </script></md>
+      </pd-section>
+
+      <pd-section id="open-questions" title="Open Questions">
+        <pd-question id="Q-1" status="open" priority="p1" for="maintainer"
+                     title="After an ignored insert, should last_pk/last_rowid be None or point at the existing row?"
+                     recommendedAnswer="None for both. This matches the existing code comment ('last_rowid will be 0 if an INSERT OR IGNORE happened', so last_pk ends up falsy), is the minimal fix, and needs no extra query. Document it in python-api.rst.">
+          <md><script type="text/plain">
+When `INSERT OR IGNORE` skips the row, there are two sensible answers:
+
+- **A: `None` / `None`.** Nothing was inserted, so there is no "last inserted" row. This is what the code intended (see the comment at `sqlite_utils/db.py:4389`). It only broke because Python's `lastrowid` is connection-wide rather than 0.
+- **B: point at the existing, conflicting row.** Set `last_pk` from the record's pk value (as the upsert path does) and look up that row's `rowid`. This is more convenient for `.insert(..., ignore=True).last_pk` chains used with `m2m()`. But it changes documented semantics ("last *inserted* primary key"), costs an extra query, and has no answer when the conflict was on a non-pk UNIQUE column.
+
+The Solution and Plan tabs are written on lean **A**.
+          </script></md>
+        </pd-question>
+        <md><script type="text/plain">
+- [x] *Assumption:* `cursor.rowcount == 0` reliably means the single-row `INSERT OR IGNORE` inserted nothing. Verified locally on Python 3.11.2 / SQLite 3.40.1: ignored gives `rowcount 0`, inserted gives `rowcount 1`. The Python docs guarantee this for DML statements.
+- [x] *Assumption:* the fix targets `master` (the branch in this checkout) and goes out in the next patch release.
+        </script></md>
+      </pd-section>
+    </pd-tab>
+
+    <pd-tab name="Verification">
+      <pd-section id="test-strategy" title="Test Strategy">
+        <md><script type="text/plain">
+Add pytest regression tests to `tests/test_create.py` next to `test_insert_ignore`, using the `fresh_db` fixture. Each test sets up the cross-table `lastrowid` state from the issue, then asserts on `last_rowid` / `last_pk` and the table contents. Also run the full suite (`just test`) to catch any regression in `last_pk` semantics (`test_create.py`, `test_lookup.py`, `test_m2m.py`, `test_upsert.py`, `test_column_casing.py`), and run `just lint` (black, flake8, mypy, ty, cog).
+        </script></md>
+      </pd-section>
+
+      <pd-section id="acceptance-criteria" title="Acceptance Criteria">
+        <pd-trace caption="Acceptance coverage"></pd-trace>
+
+        <pd-ac id="AC-1" title="Issue #554 scenario no longer raises" phases="1" tests="tests/test_create.py">
+          <md><script type="text/plain">
+- Given `users` has one row `{"id": "abc"}` (pk `id`) and `comments` then received two rows via `insert_all`
+- When `users.insert({"id": "abc", "name": "david"}, pk="id", ignore=True)` runs
+- Then no exception is raised, `users` still has exactly one row, and `users.last_rowid is None` and `users.last_pk is None`
+          </script></md>
+        </pd-ac>
+
+        <pd-ac id="AC-2" title="Stale rowid matching another row does not produce a wrong last_pk" phases="1" tests="tests/test_create.py">
+          <md><script type="text/plain">
+- Given `users` has rows `a` (rowid 1) and `b` (rowid 2), and another table then received a row with rowid 1
+- When `users.insert({"id": "b"}, pk="id", ignore=True)` runs
+- Then `users.last_pk is None` (not `"a"`) and `users.last_rowid is None`
+          </script></md>
+        </pd-ac>
+
+        <pd-ac id="AC-3" title="hash_id and no-pk ignored inserts are also cleared" phases="1" tests="tests/test_create.py">
+          <md><script type="text/plain">
+- Given a stale connection `lastrowid` from another table
+- When an existing row is re-inserted with `ignore=True` using `hash_id="id"`, and separately into an existing pk table without passing `pk=`
+- Then in both cases `last_rowid is None` and `last_pk is None`, and no exception is raised
+          </script></md>
+        </pd-ac>
+
+        <pd-ac id="AC-4" title="Non-ignored inserts keep existing behaviour" phases="1" tests="tests/test_create.py">
+          <md><script type="text/plain">
+- Given a stale connection `lastrowid` from another table
+- When a *new* row is inserted with `pk="id", ignore=True`
+- Then `last_rowid` is the new row's rowid and `last_pk` is its `id`
+- And the full existing test suite (`just test`) passes unchanged
+          </script></md>
+        </pd-ac>
+
+        <pd-ac id="AC-5" title="Documented behaviour" phases="2" tests="tests/test_docs.py">
+          <md><script type="text/plain">
+- Given `docs/python-api.rst`
+- When a reader looks up `last_rowid` / `last_pk` or `ignore=True`
+- Then the docs say both are `None` after a single-record insert is ignored, and `just lint` (cog / codespell) plus `tests/test_docs.py` pass
+          </script></md>
+        </pd-ac>
+      </pd-section>
+
+      <pd-section id="verification-gaps" title="Known Gaps &amp; Risks">
+        <md><script type="text/plain">
+- `rowcount` is driver-reported. `pysqlite3` / `sqlean` drivers (supported through `sqlite_utils.utils.sqlite3`) expose the same DB-API `rowcount`. The CI matrix isn't re-run per driver here.
+- The `alter=True` retry and "too many SQL variables" split paths reassign `result`. For a single record the split path can't trigger, and the alter retry returns the cursor of the re-executed `INSERT OR IGNORE`, so `rowcount` stays accurate. There is no dedicated test for alter + ignore.
+        </script></md>
+      </pd-section>
+    </pd-tab>
+
+    <pd-tab name="Solution">
+      <pd-section id="approach" title="Approach">
+        <md><script type="text/plain">
+In `Table.insert_all()`'s single-record branch (`sqlite_utils/db.py:4385-4400`), check whether the insert actually wrote a row before trusting `result.lastrowid`. If `ignore=True` and `result.rowcount == 0`, leave `last_rowid` and `last_pk` at the `None` they were reset to at the start of the call (`db.py:4309-4310`) and skip the `rows_where("rowid = ?")` lookup. Otherwise behave as today. Update the stale code comment to explain *why*: `lastrowid` is connection-wide and survives an ignored insert. Add a docs sentence and regression tests.
+        </script></md>
+        <pd-code lang="python" path="sqlite_utils/db.py" caption="Sketch of the end state (single-record insert branch)">
+        # If we only handled a single row populate self.last_pk
+        if num_records_processed == 1:
+            # For an insert we need to use result.lastrowid
+            if not upsert and result is not None:
+                # cursor.lastrowid is connection-wide: after an INSERT OR IGNORE
+                # that inserted nothing it still holds the rowid of the previous
+                # successful insert, possibly into another table - issue #554
+                if ignore and result.rowcount == 0:
+                    pass  # Nothing inserted: last_rowid / last_pk stay None
+                else:
+                    self.last_rowid = result.lastrowid
+                    ...existing hash_id / pk lookup unchanged...
+        </pd-code>
+      </pd-section>
+
+      <pd-section id="file-changes" title="File Changes">
+        <pd-files>
+          <pd-file path="sqlite_utils/db.py" change="edit">Skip last_rowid/last_pk population when a single-record INSERT OR IGNORE inserted nothing (rowcount == 0); fix the misleading comment</pd-file>
+          <pd-file path="tests/test_create.py" change="edit">Regression tests for #554: cross-table stale lastrowid with pk=, hash_id=, no pk, the wrong-row case, and a new-row control</pd-file>
+          <pd-file path="docs/python-api.rst" change="edit">Say that last_rowid/last_pk are None when an insert is ignored</pd-file>
+        </pd-files>
+      </pd-section>
+
+      <pd-section id="rejected-alternatives" title="Rejected Alternatives">
+        <md><script type="text/plain">
+- **Guard the lookup with `rows = list(...); if rows:`.** This fixes the `IndexError`, but a stale rowid that matches a *different* row still produces a wrong `last_pk` (AC-2) with no error.
+- **Compare `db.conn.total_changes` before and after.** Also works, but it needs threading a counter through `insert_chunk()`. `rowcount` on the returned cursor is simpler and local.
+- **Use `INSERT ... RETURNING rowid`.** Needs SQLite ≥ 3.35, which sqlite-utils doesn't require. Too big a change for a bug fix.
+- **Point `last_pk` at the existing row (Q-1 option B).** Changes the documented semantics and costs an extra query. Left open to the maintainer via Q-1.
+        </script></md>
+      </pd-section>
+
+      <pd-decision id="D-1" title="Detect ignored inserts via cursor.rowcount" status="accepted" by="agent"
+                   summary="rowcount == 0 on the single INSERT OR IGNORE cursor means nothing was inserted.">
+        <md><script type="text/plain">
+**Context:** `lastrowid` is connection-wide and can't tell us whether this statement inserted.
+**Decision:** Gate on `ignore and result.rowcount == 0`.
+**Alternatives:** `total_changes` delta, `RETURNING`, or guarding only the lookup (see Rejected Alternatives).
+**Consequences:** No extra queries. It depends on the DB-API `rowcount`, which the stdlib, pysqlite3 and sqlean drivers all provide for DML.
+        </script></md>
+      </pd-decision>
+
+      <pd-decisions></pd-decisions>
+    </pd-tab>
+
+    <pd-tab name="Plan">
+      <pd-section id="summary" title="Summary">
+        <md><script type="text/plain">
+Gate the single-record `last_rowid` / `last_pk` population in `Table.insert_all()` on `rowcount` so ignored inserts leave both as `None`, prove it with regression tests, then document it.
+        </script></md>
+      </pd-section>
+
+      <pd-section id="execution-sequence" title="Execution Sequence">
+        <pd-dag caption="Execution order"></pd-dag>
+      </pd-section>
+
+      <pd-section id="phases" title="Phases">
+        <pd-stepper>
+          <pd-phase n="1" title="Fix + regression tests" files="sqlite_utils/db.py,tests/test_create.py" status="todo">
+            <md><script type="text/plain">
+1. Set up the env: `uv sync` (or rely on `uv run`). **Verify:** `uv run python -c "import sqlite_utils, pytest"` exits 0.
+2. Add failing tests in `tests/test_create.py` after `test_insert_ignore`:
+   - `test_insert_ignore_after_other_table_insert_issue_554`: the issue's exact scenario (AC-1).
+   - `test_insert_ignore_stale_rowid_matches_other_row`: `users` rows a, b, then `other.insert({"x": 1})`, then ignore-insert `b` (AC-2).
+   - A parametrized test over `hash_id="id"` and the "no `pk=` passed" variants (AC-3).
+   - `test_insert_ignore_new_row_sets_last_pk`: stale rowid, then a new row with `ignore=True`, so `last_pk` is the new id and `last_rowid` is its rowid (AC-4).
+
+   **Verify:** `uv run pytest tests/test_create.py -k insert_ignore` shows the AC-1/2/3 tests failing (IndexError or wrong value) and the AC-4 test passing.
+3. Edit `sqlite_utils/db.py:4386-4400`: wrap the `self.last_rowid = result.lastrowid ...` block in `if not (ignore and result.rowcount == 0):` (or equivalent), and replace the stale comment with one that explains the connection-wide `lastrowid` and references #554. **Verify:** `uv run pytest tests/test_create.py -k insert_ignore` all pass.
+4. Run the full suite and lint. **Verify:** `just test` passes; `just lint` passes (black, flake8, mypy, ty).
+5. Commit: `Fix IndexError / wrong last_pk after ignored insert, closes #554`.
+            </script></md>
+          </pd-phase>
+          <pd-phase n="2" title="Document ignored-insert semantics" files="docs/python-api.rst" status="todo" depends-on="1">
+            <md><script type="text/plain">
+1. In `docs/python-api.rst` after the `last_pk` paragraph (~line 667), add: "If the record was not inserted because ``ignore=True`` was used and a row with that primary key already exists, both ``last_rowid`` and ``last_pk`` will be ``None``." Optionally add a short cross-reference near the `ignore=True` paragraph (~line 1019). **Verify:** the sentence is present; `uv run pytest tests/test_docs.py` passes.
+2. Run docs lint. **Verify:** `uv run cog --check README.md docs/*.rst` and `uv run --group docs codespell docs/*.rst --ignore-words docs/codespell-ignore-words.txt` pass.
+3. Commit: `Document last_pk/last_rowid after ignored insert, refs #554`.
+            </script></md>
+          </pd-phase>
+        </pd-stepper>
+      </pd-section>
+
+      <pd-section id="success-criteria" title="Success Criteria">
+        <md><script type="text/plain">
+- AC-1 through AC-4 pass after Phase 1, with the new tests in `tests/test_create.py` and the full `just test` suite green.
+- AC-5 passes after Phase 2: docs updated, and `just lint` plus `tests/test_docs.py` green.
+        </script></md>
+      </pd-section>
+    </pd-tab>
+
+  </pd-doc>
+</body>
+</html>
