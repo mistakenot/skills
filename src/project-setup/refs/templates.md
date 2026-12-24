@@ -23,6 +23,7 @@ Patterns used (roughly in setup order):
 - `neon-postgres` — dev / prod databases, docker postgres locally.
 - `compose-runner` — local postgres (+ anything else) alongside the app.
 - `auto-env-worktrees` — isolated per-worktree dev environments for parallel agents.
+- `cpu-throttle` — caps how many heavy commands (build, lint, typecheck, test) run at once across agents.
 - `trigger-control-plane` — crons / queues / long running tasks.
 
 Template-level decisions:

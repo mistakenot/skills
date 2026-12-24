@@ -58,14 +58,16 @@ Each pattern is a `##` heading with a backtick id, then optional sections in thi
 
 ## `sops-secrets` — SOPS > CI secrets
 
-- PREREQUISITES: KMS / cloud secret manager key available to use.
-- Canonical secrets file stored in repo, like `secrets.yaml` if one env, or `secrets/$ENV.yaml` if multi-environment.
-- Encrypt it with the KMS system native to the cloud we're using.
+- Canonical secrets file stored in repo, like `secrets.yaml` if one env, or `secrets.$ENV.yaml` if multi-environment.
+- Master encryption key, one per environment:
+  - On GCP / another cloud: use its native KMS. Create the key in Terraform if the project has it, otherwise guide the user through creating it with the cloud's CLI (e.g. `gcloud`, from the cloud console's shell).
+  - Not on a cloud: {{ ASK USER }} whether to use `age`, and where the private keys will be kept.
 - CI pipeline uses a script that reads from the file and selectively sets the deployed values in the server environment.
 
 **Invariants:**
 - The encrypted secrets file in the repo is the single source of truth for secrets.
-- Plaintext secrets are never committed.
+- Plaintext secrets, and `age` private keys, are never committed.
+- The development environment can decrypt development secrets, but not production secrets.
 - Deployed environments receive only explicitly opted-in values, never the whole file.
 
 ## `iam-3x2` — IAM 3x2 role pattern
@@ -81,7 +83,7 @@ Each pattern is a `##` heading with a backtick id, then optional sections in thi
 **Invariants:**
 - developer can CRUD all data in the development project.
 - developer can read GCP infra, but can't create it (terraform does this).
-- developer can CRUD secrets in the development repo / project.
+- developer can CRUD (and decrypt) secrets in the development repo / project, but can never decrypt production secrets.
 - developer {{ CAN/CANNOT }} read data from the production db, and can never write to it.
 - deployer can CRUD cloud infrastructure, secrets, servers, etc.
 - deployer cannot read from data stores, blob storage, etc.
@@ -100,6 +102,26 @@ Each pattern is a `##` heading with a backtick id, then optional sections in thi
 
 - PREREQUISITES: We are using worktrees.
 - Use `auto env` to spinup / spindown worktree dev environments
+
+## `cpu-throttle` — Throttle CPU-heavy commands across agents
+
+- For machines where several coding agents work at once. Without it, simultaneous builds, lints, compiles and typechecks starve each other and everything gets slower.
+- CPU-heavy commands acquire a slot from a small machine-wide pool before running, and release it when they finish. If every slot is taken, callers wait / poll until one is free.
+- Throttling is built into the project's normal commands, so agents get it without having to remember it. Also expose a generic wrapper for one-off heavy commands.
+- Prefer a lock the OS frees when its holder dies, even on a hard kill (e.g. `flock`), so there are no stale locks to clean up. If the lock can outlive its holder, give it a timeout comfortably longer than the slowest throttled command, after which it is ignored and reclaimed.
+- Waiting is bounded and visible. Callers periodically print that they are queued and who holds the slots (command, checkout, pid). They give up before the agent's own command timeout would kill them, so the agent sees the reason instead of an unexplained hang.
+- Holder details are for messages only; they never decide who owns a slot.
+- Only throttle short-lived, heavy commands. Long-running ones (dev servers, watch modes) would hold a slot forever.
+- It is a courtesy, not a safety mechanism: skip it in CI, provide an explicit opt-out, and if the locking tool is missing, warn and run anyway.
+- Accepted limits, unless they cause real problems: slots needn't be first come, first served, and processes orphaned by a killed command may keep using CPU after its slot is freed.
+- {{ ASK USER }} How many slots, based on the machine's cores / memory and how many agents usually run.
+
+**Invariants:**
+- No more than the configured number of throttled commands run at once across the whole machine, including across worktrees.
+- A slot is released when its command ends, whether it succeeds, fails or is killed; an abandoned slot never blocks other callers indefinitely.
+- A caller that gives up waiting does not run the command, and exits with a distinct code and message that can't be mistaken for the command itself failing.
+- A throttled command that calls another throttled command uses one slot, and never deadlocks waiting on itself.
+- The wrapped command's output and exit code are passed through unchanged.
 
 ## `trigger-control-plane` — Trigger Control Plane / Web API Data plane
 
